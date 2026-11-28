@@ -24,7 +24,7 @@ Lenders, investors and suppliers need early signals that a counterparty is deter
 | 7 | FastAPI inference service | ✅ |
 | 8 | Streamlit dashboard | ✅ |
 | 9 | Orchestration (DVC + Airflow) in Docker Compose | |
-| 10 | Drift monitoring + automated retraining | |
+| 10 | Drift monitoring + automated retraining | ✅ |
 | 11 | Cloud deployment on GCP (Cloud Run + Terraform) | |
 
 ## Quickstart
@@ -263,6 +263,25 @@ uv run streamlit run src/foresight/dashboard/app.py   # http://localhost:8501
 | **Monitoring** | latest drift report: status, alerting features, retrain recommendation |
 
 The dashboard reads the files the pipeline writes (`artifacts/model`, `artifacts/scores`, `artifacts/monitoring`). Its data-access layer is plain pandas and unit-tested, and the Streamlit script itself is smoke-tested headlessly with `streamlit.testing.AppTest`.
+
+## Drift monitoring & retraining trigger
+
+```bash
+uv run foresight drift   # -> artifacts/monitoring/drift_report.json (+ retrain_flag.json when triggered)
+```
+
+`src/foresight/monitoring/drift.py` compares the training population (2010–19) with the most recent four quarters:
+
+| Check | Trigger |
+|---|---|
+| Share of firm-level features with PSI ≥ 0.25 | > 20% |
+| **Importance-weighted PSI** (weights = mean \|SHAP\|) | > 0.15 |
+| PSI of the model's score distribution | > 0.25 |
+| Model age | > 180 days |
+
+Macro features are reported but excluded from the trigger, because scoring through a new economic regime is the model's job, not a data defect. When any trigger fires, `retrain_flag.json` is written; the orchestrator's branch task reads it and launches the retraining DAG, whose quality gate decides whether the new model ships.
+
+**What the first run found.** On 2025Q4–2026Q3 data the importance-weighted PSI was **0.19** and a retrain was recommended. The top drifting features were `interest_expense` (PSI 1.57), `interest_to_assets` (1.51) and `interest_coverage` (0.75), the model's #2 feature. Tracing it back to the raw facts showed a **US-GAAP taxonomy change**: filers using the `InterestExpense` tag fell from ~4,300 (2020–22) to 1,347 (2025) as companies moved to `InterestExpenseNonoperating`, `InterestExpenseOperating` and `InterestExpenseDebt`. Recent companies therefore looked as if they had no interest expense at all. This was a data-pipeline break rather than an economic shift, and it was caught by the monitor rather than by a silently degrading model. The fix follows in the next commit.
 
 ## Repository layout
 

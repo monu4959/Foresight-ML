@@ -182,6 +182,36 @@ def _score() -> None:
     logging.info("Batch scores written to %s", out)
 
 
+def _drift() -> None:
+    import pandas as pd
+
+    from foresight.monitoring.drift import compute_drift, write_report
+    from foresight.panel.build import load_panel
+    from foresight.serving.model import ModelBundle
+
+    s = get_settings()
+    model_dir = s.artifacts_dir / "model"
+    bundle = ModelBundle.load(model_dir)
+    feats = load_panel(s.processed_dir / "features.parquet")
+    feats = feats[feats["is_reported"].astype(bool) & feats["total_assets"].ge(s.min_total_assets)]
+    year = feats["quarter"].dt.year
+    reference = feats[year.between(*s.train_years)]
+    last_q = feats["quarter"].max()
+    current = feats[feats["quarter"] > last_q - 4]  # most recent four quarters
+    ref_sample = reference.sample(min(len(reference), 20000), random_state=s.random_seed)
+    report = compute_drift(
+        ref_sample,
+        current,
+        bundle.features,
+        importance=pd.read_csv(model_dir / "shap_importance.csv"),
+        reference_scores=bundle.predict(ref_sample),
+        current_scores=bundle.predict(current),
+        trained_at=bundle.manifest["trained_at"],
+    )
+    path = write_report(report, s.artifacts_dir / "monitoring")
+    logging.info("Drift report: %s (drift=%s)", path, report.drift_detected)
+
+
 def _serve(host: str, port: int) -> None:
     import uvicorn
 
@@ -204,6 +234,7 @@ def main(argv: list[str] | None = None) -> int:
     train = sub.add_parser("train", help="Tune, train, evaluate and package the model")
     train.add_argument("--trials", type=int, default=25)
     sub.add_parser("score", help="Batch-score every company's latest quarter")
+    sub.add_parser("drift", help="Data/prediction drift check and retrain flag")
     serve = sub.add_parser("serve", help="Run the FastAPI inference service")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
@@ -230,6 +261,8 @@ def main(argv: list[str] | None = None) -> int:
         _train(args.trials)
     elif args.command == "score":
         _score()
+    elif args.command == "drift":
+        _drift()
     elif args.command == "serve":
         _serve(args.host, args.port)
     return 0
