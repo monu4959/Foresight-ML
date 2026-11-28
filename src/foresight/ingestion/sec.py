@@ -235,3 +235,80 @@ def fetch_company_tickers(session: RateLimitedSession) -> pd.DataFrame:
     df = df.rename(columns={"cik": "cik", "name": "name", "ticker": "ticker"})
     df["cik"] = df["cik"].astype(str).str.zfill(10)
     return df
+
+
+SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik}.json"
+
+# SIC division boundaries (inclusive lower bound) -> sector name
+SIC_DIVISIONS: tuple[tuple[int, str], ...] = (
+    (100, "Agriculture"),
+    (1000, "Mining"),
+    (1500, "Construction"),
+    (2000, "Manufacturing"),
+    (4000, "Transportation & Utilities"),
+    (5000, "Wholesale Trade"),
+    (5200, "Retail Trade"),
+    (6000, "Finance, Insurance & Real Estate"),
+    (7000, "Services"),
+    (9100, "Public Administration & Other"),
+)
+
+
+def sic_to_sector(sic: int | float | str | None) -> str:
+    """Map a 4-digit SIC code to its SIC division name."""
+    try:
+        code = int(float(sic))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return "Unknown"
+    if code < SIC_DIVISIONS[0][0]:
+        return "Unknown"
+    sector = "Unknown"
+    for lower, name in SIC_DIVISIONS:
+        if code >= lower:
+            sector = name
+    return sector
+
+
+def parse_submission(payload: dict[str, Any]) -> dict[str, Any]:
+    """Pick the static company attributes we need from a submissions JSON."""
+    return {
+        "cik": str(payload.get("cik", "")).zfill(10),
+        "company_name": payload.get("name"),
+        "sic": payload.get("sic") or None,
+        "sic_description": payload.get("sicDescription") or None,
+        "sector": sic_to_sector(payload.get("sic")),
+        "state_of_incorporation": payload.get("stateOfIncorporation") or None,
+        "ticker": (payload.get("tickers") or [None])[0],
+        "exchange": (payload.get("exchanges") or [None])[0],
+    }
+
+
+def fetch_company_profiles(
+    session: RateLimitedSession,
+    ciks: Iterable[str],
+    out_path: Path,
+    checkpoint_every: int = 500,
+) -> pd.DataFrame:
+    """Fetch SIC/sector and listing info per company, resuming from `out_path`."""
+    done = pd.read_parquet(out_path) if out_path.exists() else pd.DataFrame(columns=["cik"])
+    have = set(done["cik"])
+    todo = [c for c in dict.fromkeys(ciks) if c not in have]
+    logger.info("Company profiles: %d cached, %d to fetch", len(have), len(todo))
+
+    rows: list[dict[str, Any]] = []
+
+    def save() -> pd.DataFrame:
+        merged = pd.concat([done, pd.DataFrame(rows)], ignore_index=True)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        merged.drop_duplicates("cik", keep="last").to_parquet(out_path, index=False)
+        return merged
+
+    for i, cik in enumerate(todo, 1):
+        try:
+            rows.append(parse_submission(session.get(SUBMISSIONS_URL.format(cik=cik)).json()))
+        except Exception as exc:  # noqa: BLE001 - one bad filer must not stop the run
+            logger.warning("Profile fetch failed for %s: %s", cik, exc)
+        if i % checkpoint_every == 0:
+            save()
+            logger.info("Profiles fetched: %d / %d", i, len(todo))
+    return save()

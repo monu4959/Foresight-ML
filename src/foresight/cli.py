@@ -39,6 +39,34 @@ def _ingest_fred() -> None:
     logging.info("Saved %d quarters x %d series to %s", len(df), df.shape[1], out)
 
 
+def _build_panel() -> None:
+    import pandas as pd
+
+    from foresight.panel.build import build_panel, save_panel
+    from foresight.panel.validate import validate_panel
+
+    s = get_settings()
+    tickers_path = s.raw_dir / "sec" / "company_tickers.parquet"
+    entities = None
+    if tickers_path.exists():
+        entities = (
+            pd.read_parquet(tickers_path)
+            .drop_duplicates("cik")
+            .rename(columns={"name": "company_name"})[["cik", "company_name", "ticker", "exchange"]]
+        )
+    panel = build_panel(
+        s.interim_dir / "sec_facts_long.parquet",
+        macro_path=s.raw_dir / "fred" / "macro_quarterly.parquet",
+        entities=entities,
+    )
+    report = validate_panel(panel)
+    out = save_panel(panel, s.processed_dir / "panel.parquet")
+    report.to_json(s.artifacts_dir / "reports" / "panel_validation.json")
+    logging.info("Saved panel to %s", out)
+    for w in report.warnings:
+        logging.warning(w)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Parse arguments and dispatch."""
     parser = argparse.ArgumentParser(prog="foresight")
@@ -47,6 +75,8 @@ def main(argv: list[str] | None = None) -> int:
     ingest = sub.add_parser("ingest", help="Download raw data")
     ingest.add_argument("source", choices=["sec", "fred", "all"])
     ingest.add_argument("--force", action="store_true", help="Re-download even if cached")
+
+    sub.add_parser("panel", help="Build and validate the company-quarter panel")
 
     args = parser.parse_args(argv)
     logging.basicConfig(
@@ -58,6 +88,8 @@ def main(argv: list[str] | None = None) -> int:
             _ingest_fred()
         if args.source in ("sec", "all"):
             _ingest_sec(args.force)
+    elif args.command == "panel":
+        _build_panel()
     return 0
 
 

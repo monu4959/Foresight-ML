@@ -89,3 +89,33 @@ def test_zip_to_parquet_roundtrip(tmp_path, payload):
     assert set(df["cik"]) == {"0000320193", "0000000001"}
     assert df["value"].dtype == "float64"
     assert not out.with_suffix(".parquet.part").exists()
+
+
+@pytest.mark.parametrize(
+    ("sic", "sector"),
+    [
+        (3674, "Manufacturing"),
+        ("6022", "Finance, Insurance & Real Estate"),
+        (7372, "Services"),
+        (1311, "Mining"),
+        (5812, "Retail Trade"),
+        (None, "Unknown"),
+        ("", "Unknown"),
+        (50, "Unknown"),
+    ],
+)
+def test_sic_to_sector(sic, sector):
+    from foresight.ingestion.sec import sic_to_sector
+
+    assert sic_to_sector(sic) == sector
+
+
+def test_parse_submission():
+    from foresight.ingestion.sec import parse_submission
+
+    row = parse_submission(
+        {"cik": "320193", "name": "X", "sic": "3571", "tickers": ["XX"], "exchanges": []}
+    )
+    assert row["cik"] == "0000320193"
+    assert row["sector"] == "Manufacturing"
+    assert row["ticker"] == "XX" and row["exchange"] is None

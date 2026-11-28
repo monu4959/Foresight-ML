@@ -14,7 +14,7 @@ Lenders, investors and suppliers need early signals that a counterparty is deter
 |---|---|---|
 | 0 | Project scaffold, config, CI | ✅ |
 | 1 | Ingestion: SEC XBRL bulk facts + FRED macro series | ✅ |
-| 2 | Quarterly company panel, cleaning, data validation | |
+| 2 | Quarterly company panel, cleaning, data validation | ✅ |
 | 3 | Distress labeling | |
 | 4 | Feature engineering + bias/slice analysis | |
 | 5 | Time-based splits + baselines | |
@@ -55,6 +55,30 @@ uv run foresight ingest sec    # SEC bulk companyfacts.zip -> data/interim/sec_f
 | `credit_spread` | BAA10Y | Corporate credit stress (full history, unlike ICE BofA series) |
 | `vix` | VIXCLS | Market risk appetite |
 | `term_spread` | T10Y3M | Yield-curve inversion as a recession lead |
+
+## Company-quarter panel
+
+```bash
+uv run foresight panel   # -> data/processed/panel.parquet + artifacts/reports/panel_validation.json
+```
+
+Built in DuckDB SQL from 30M raw XBRL facts (`src/foresight/panel/build.py`):
+
+- **Point-in-time values.** A period is often reported several times (original filing, comparatives in later filings, amendments). The panel keeps the *first-filed* value, i.e. what was actually known at the time, never a later restatement.
+- **True quarterly flows.** 10-Q cash-flow statements are year-to-date and Q4 is almost never filed on its own. Additive items are recovered by differencing cumulative facts that share a fiscal-year start (Q2 = 6M − 3M … Q4 = 12M − 9M), falling back to annual − (Q1+Q2+Q3). Directly reported quarters always win.
+- **Calendar alignment.** Period ends map to calendar quarters (52/53-week years ending in early January land in Q4).
+- **Complete grid.** Each company has one row per quarter between its first and last report (`is_reported=False` for gaps), so lags and forward labels are exact calendar offsets, not row offsets.
+- **No imputation.** Missing stays missing; tree models handle NaN natively, and zero-filling would invent data.
+- **Validation gate.** Duplicate keys or non-positive assets fail the build; missingness and the A = L + E identity are tracked in a JSON report.
+
+Sanity check against published figures: Apple's quarter ending 2023-09-30 (derived as FY − 9M) gives net income $22.956B and revenue $89.498B, matching its 10-K.
+
+| Panel (Nov 2026 build) | |
+|---|---|
+| Company-quarters | 416,480 (394,557 reported) |
+| Companies | 13,576 |
+| Quarters | 2009Q1 – 2026Q3 |
+| Median companies per quarter | 5,982 |
 
 ## Repository layout
 
