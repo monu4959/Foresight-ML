@@ -86,6 +86,48 @@ def _label() -> None:
     logging.info("Saved %s; summary: %s", out, summary)
 
 
+def _profiles() -> None:
+    from foresight.ingestion.http import RateLimitedSession
+    from foresight.ingestion.sec import fetch_company_profiles
+    from foresight.panel.build import load_panel
+
+    s = get_settings()
+    ciks = load_panel(s.processed_dir / "panel.parquet")["cik"].unique().tolist()
+    session = RateLimitedSession(s.sec_user_agent)
+    df = fetch_company_profiles(session, ciks, s.raw_dir / "sec" / "company_profiles.parquet")
+    sectors = df["sector"].value_counts().to_dict()
+    logging.info("Profiles: %d companies, sectors: %s", len(df), sectors)
+
+
+def _features() -> None:
+    import pandas as pd
+
+    from foresight.features.engineer import engineer_features, feature_columns
+    from foresight.panel.build import load_panel, save_panel
+
+    s = get_settings()
+    labeled = load_panel(s.processed_dir / "labeled_panel.parquet")
+    profiles_path = s.raw_dir / "sec" / "company_profiles.parquet"
+    if profiles_path.exists():
+        prof = pd.read_parquet(profiles_path)[["cik", "sic", "sic_description", "sector"]]
+        labeled = labeled.merge(prof, on="cik", how="left")
+        labeled["sector"] = labeled["sector"].fillna("Unknown")
+    feats = engineer_features(labeled)
+    out = save_panel(feats, s.processed_dir / "features.parquet")
+    names = feature_columns(feats)
+    logging.info("Saved %s: %d rows, %d features", out, len(feats), len(names))
+
+    from foresight.features.bias import bias_report
+    from foresight.modeling.splits import modelling_rows
+
+    rows = modelling_rows(feats, s.min_total_assets)
+    year = rows["quarter"].dt.year
+    train = year.between(*s.train_years)
+    later = year.between(s.test_years[0], s.test_years[1])
+    report = bias_report(rows, names, train, later, s.artifacts_dir / "reports" / "bias")
+    logging.info("Bias report: %s", report)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Parse arguments and dispatch."""
     parser = argparse.ArgumentParser(prog="foresight")
@@ -97,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("panel", help="Build and validate the company-quarter panel")
     sub.add_parser("label", help="Attach forward-looking distress labels")
+    sub.add_parser("profiles", help="Fetch SIC/sector per company from SEC submissions")
+    sub.add_parser("features", help="Engineer model features")
 
     args = parser.parse_args(argv)
     logging.basicConfig(
@@ -112,6 +156,10 @@ def main(argv: list[str] | None = None) -> int:
         _build_panel()
     elif args.command == "label":
         _label()
+    elif args.command == "profiles":
+        _profiles()
+    elif args.command == "features":
+        _features()
     return 0
 
 

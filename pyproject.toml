@@ -12,6 +12,12 @@ dependencies = [
     "pydantic>=2.8",
     "pydantic-settings>=2.7",
     "duckdb>=1.1",
+    "scikit-learn>=1.5",
+    "xgboost>=2.1",
+    "optuna>=4.0",
+    "mlflow>=2.16",
+    "joblib>=1.4",
+    "matplotlib>=3.9",
 ]
 
 [project.scripts]
@@ -42,7 +48,7 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "N", "D"]
-ignore = ["D100", "D104", "D107", "D203", "D213"]
+ignore = ["D100", "D104", "D107", "D203", "D213", "D401", "N803", "N806"]  # X/y are ML convention
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["D"]

@@ -16,7 +16,7 @@ Lenders, investors and suppliers need early signals that a counterparty is deter
 | 1 | Ingestion: SEC XBRL bulk facts + FRED macro series | ✅ |
 | 2 | Quarterly company panel, cleaning, data validation | ✅ |
 | 3 | Distress labeling | ✅ |
-| 4 | Feature engineering + bias/slice analysis | |
+| 4 | Feature engineering + bias/slice analysis | ✅ |
 | 5 | Time-based splits + baselines | |
 | 6 | XGBoost + Optuna tuning, MLflow tracking, SHAP | |
 | 7 | FastAPI inference service | |
@@ -115,6 +115,35 @@ The headline model uses **≥ 4 signals in companies with ≥ $1B total assets**
 | Positive rate | 2.66% |
 | P(still distressed in 2q \| distressed now) | 49% |
 | P(newly distressed in 2q \| healthy now) | 1.5% |
+
+## Features & data bias analysis
+
+```bash
+uv run foresight profiles   # SIC industry per company (SEC submissions API)
+uv run foresight features   # -> data/processed/features.parquet + docs/reports/bias_report.md
+```
+
+**135 point-in-time features** (`src/foresight/features/engineer.py`), every one computed only from data available at quarter *t*, enforced by a test that scrambles all future data and asserts past features don't change:
+
+| Group | Examples |
+|---|---|
+| Liquidity | current, quick and cash ratios; working capital / assets; cash runway in quarters |
+| Leverage | debt/assets, debt/equity, long-term debt/assets, negative-equity flag |
+| Profitability | ROA, ROE, net/operating/gross margin, accruals / assets |
+| Coverage & cash flow | interest coverage, OCF / assets, OCF / liabilities, capex / assets |
+| Altman Z'' | four components + score (non-manufacturer version, EBIT annualised) |
+| Dynamics | q/q and y/y changes, 4- and 8-quarter rolling mean and volatility, y/y growth |
+| Persistence | loss streak, negative-OCF streak, losses in last 4q, today's five warning signals |
+| Macro | Fed funds, unemployment, credit and term spreads, VIX, inflation and GDP growth y/y, firm × macro interactions |
+
+Clip limits for outliers are **fitted on the training split only** (in the modelling pipeline), not on the full dataset.
+
+**Data-level bias report** ([docs/reports/bias_report.md](docs/reports/bias_report.md)), generated before any model is trained:
+
+- **Sector:** severe-distress base rates range from 1.1% (Finance/Insurance/Real Estate) to 4.8% (Services), and banks have no classified balance sheet (current assets missing 92% of the time). Per-sector model performance is therefore checked after training.
+- **Size:** $1–5B companies are distressed 5× as often as $20B+ companies (3.9% vs 0.7%).
+- **Era:** the base rate rose from 2.1% (2010–19) to 3.4% (2020+).
+- **Drift:** macro features are out of range in 2022–23 (inflation and rate shock), and are reported separately because their drift reflects the economic regime rather than data quality. Among firm-level features, the cash-flow family drifts mostly because XBRL coverage improved (operating cash flow missing 17% → 1.5%). Company age was capped at 5 years after the report showed it acting as a proxy for calendar time.
 
 ## Repository layout
 
