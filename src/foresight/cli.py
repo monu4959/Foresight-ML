@@ -109,9 +109,15 @@ def _features() -> None:
     labeled = load_panel(s.processed_dir / "labeled_panel.parquet")
     profiles_path = s.raw_dir / "sec" / "company_profiles.parquet"
     if profiles_path.exists():
-        prof = pd.read_parquet(profiles_path)[["cik", "sic", "sic_description", "sector"]]
+        prof = pd.read_parquet(profiles_path)[
+            ["cik", "company_name", "sic", "sic_description", "sector"]
+        ].rename(columns={"company_name": "profile_name"})
         labeled = labeled.merge(prof, on="cik", how="left")
         labeled["sector"] = labeled["sector"].fillna("Unknown")
+        # ticker list only covers listed companies; SEC profiles also name delisted ones
+        if "company_name" not in labeled:
+            labeled["company_name"] = pd.NA
+        labeled["company_name"] = labeled["company_name"].fillna(labeled.pop("profile_name"))
     feats = engineer_features(labeled)
     out = save_panel(feats, s.processed_dir / "features.parquet")
     names = feature_columns(feats)
@@ -164,6 +170,24 @@ def _train(n_trials: int) -> None:
         raise SystemExit("Quality gate failed: test ROC-AUC below threshold")
 
 
+def _score() -> None:
+    from foresight.panel.build import load_panel
+    from foresight.serving.model import ModelBundle
+    from foresight.serving.scoring import run_batch_scoring
+
+    s = get_settings()
+    bundle = ModelBundle.load(s.artifacts_dir / "model")
+    feats = load_panel(s.processed_dir / "features.parquet")
+    out = run_batch_scoring(bundle, feats, s.artifacts_dir / "scores", s.min_total_assets)
+    logging.info("Batch scores written to %s", out)
+
+
+def _serve(host: str, port: int) -> None:
+    import uvicorn
+
+    uvicorn.run("foresight.serving.api:app", host=host, port=port)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Parse arguments and dispatch."""
     parser = argparse.ArgumentParser(prog="foresight")
@@ -179,6 +203,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("features", help="Engineer model features")
     train = sub.add_parser("train", help="Tune, train, evaluate and package the model")
     train.add_argument("--trials", type=int, default=25)
+    sub.add_parser("score", help="Batch-score every company's latest quarter")
+    serve = sub.add_parser("serve", help="Run the FastAPI inference service")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8000)
 
     args = parser.parse_args(argv)
     logging.basicConfig(
@@ -200,6 +228,10 @@ def main(argv: list[str] | None = None) -> int:
         _features()
     elif args.command == "train":
         _train(args.trials)
+    elif args.command == "score":
+        _score()
+    elif args.command == "serve":
+        _serve(args.host, args.port)
     return 0
 
 

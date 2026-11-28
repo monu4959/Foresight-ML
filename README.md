@@ -21,7 +21,7 @@ Lenders, investors and suppliers need early signals that a counterparty is deter
 | 4 | Feature engineering + bias/slice analysis | ✅ |
 | 5 | Time-based splits + baselines | ✅ |
 | 6 | XGBoost + Optuna tuning, MLflow tracking, SHAP | ✅ |
-| 7 | FastAPI inference service | |
+| 7 | FastAPI inference service | ✅ |
 | 8 | Streamlit dashboard | |
 | 9 | Orchestration (DVC + Airflow) in Docker Compose | |
 | 10 | Drift monitoring + automated retraining | |
@@ -214,6 +214,40 @@ uv run mlflow ui --backend-store-uri sqlite:///artifacts/mlflow.db
 **Per-slice performance** ([docs/reports/slice_metrics.csv](docs/reports/slice_metrics.csv)): no sector, size band or year falls more than 3.3 points of ROC-AUC below the overall score (worst: Retail 0.939, Services 0.945; best: Finance 0.981). This is well inside the 10-point tolerance, so no slice-specific thresholds are applied. Recall@5% is lower in the $1–5B band (0.47), because that band holds most positives (7.4% base rate) and a fixed top-5% cut cannot reach them all.
 
 **Tuning note.** The best trial sits at the edges of the search space (learning rate 0.01, depth 8), so a wider search is a cheap next experiment.
+
+## Inference API
+
+```bash
+uv run foresight score   # batch-score every active company -> artifacts/scores/
+uv run foresight serve   # FastAPI on http://127.0.0.1:8000  (docs at /docs)
+```
+
+| Method | Path | Returns |
+|---|---|---|
+| GET | `/health` | liveness + which artifacts are loaded |
+| GET | `/model/info` | model card: version, test metrics, threshold, MLflow run id |
+| POST | `/predict` | probability, risk level and top-3 SHAP drivers for a CIK/ticker (latest or given quarter) |
+| GET | `/alerts?threshold=&sector=&limit=` | active companies above the threshold from the latest batch |
+| GET | `/companies/{cik or ticker}` | profile and recent fundamentals |
+| GET | `/drift` | latest drift-monitoring report |
+
+```bash
+curl -X POST localhost:8000/predict -H "Content-Type: application/json" -d '{"ticker": "AAPL"}'
+```
+```json
+{
+  "cik": "0000320193", "company_name": "Apple Inc.", "ticker": "AAPL", "quarter": "2026Q3",
+  "distress_probability": 0.000333, "risk_level": "low", "horizon_quarters": 2,
+  "top_features": [{"feature": "net_income", "shap": -0.9158},
+                   {"feature": "interest_coverage", "shap": -0.7332},
+                   {"feature": "roa", "shap": -0.5642}],
+  "model_version": "20261128213732"
+}
+```
+
+**Batch scoring** only covers *active* companies: their latest filing must be within the last 4 quarters and they must still be ≥ $1B at that filing, so acquired, delisted or shrunken companies drop off the watchlist. Every score carries `model_version` and `scored_at` for traceability. On the 2026Q3 data, 62 of 2,564 active companies score above the validation-tuned threshold.
+
+**Known limitation.** The label is accounting-based, so well-funded pre-revenue companies (clinical-stage biotechs, mining developers, early-stage aerospace) with ≥ $1B in assets but sustained losses and cash burn rank highly. That reflects their accounting profile rather than near-term default risk. A market-data or credit-event label would separate the two; see *Next steps*.
 
 ## Repository layout
 

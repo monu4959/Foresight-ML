@@ -1,0 +1,74 @@
+"""Batch scoring: score every company's most recent reported quarter."""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+
+import pandas as pd
+
+from foresight.serving.model import ModelBundle, score_frame
+
+logger = logging.getLogger(__name__)
+
+
+def latest_rows(
+    features: pd.DataFrame, min_total_assets: float = 0.0, max_staleness: int = 4
+) -> pd.DataFrame:
+    """Each *active* company's most recent reported quarter.
+
+    A company is active if its latest report is within `max_staleness` quarters
+    of the newest quarter in the data, and it is in the size universe *at that
+    latest report*. Companies that stopped filing (acquired, delisted, bankrupt)
+    or shrank below the universe threshold drop off the watchlist.
+    """
+    rows = features[features["is_reported"].astype(bool)]
+    latest = rows.sort_values("quarter").groupby("cik", sort=False).tail(1)
+    cutoff = latest["quarter"].max() - (max_staleness - 1)
+    latest = latest[latest["quarter"] >= cutoff]
+    if min_total_assets > 0:
+        latest = latest[latest["total_assets"].ge(min_total_assets)]
+    return latest
+
+
+def score_history(
+    bundle: ModelBundle, features: pd.DataFrame, min_total_assets: float = 0.0
+) -> pd.DataFrame:
+    """Score every reported company-quarter (for trend charts)."""
+    rows = features[features["is_reported"].astype(bool)]
+    if min_total_assets > 0:
+        rows = rows[rows["total_assets"].ge(min_total_assets)]
+    out = rows[["cik", "quarter"]].copy()
+    out["distress_probability"] = bundle.predict(rows)
+    return out
+
+
+def run_batch_scoring(
+    bundle: ModelBundle,
+    features: pd.DataFrame,
+    out_dir: Path,
+    min_total_assets: float = 0.0,
+) -> Path:
+    """Write latest scores, full score history and a scoring manifest."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    latest = score_frame(bundle, latest_rows(features, min_total_assets))
+    latest = latest.assign(quarter=latest["quarter"].astype(str))
+    latest.to_parquet(out_dir / "latest_scores.parquet", index=False)
+
+    history = score_history(bundle, features, min_total_assets)
+    history.assign(quarter=history["quarter"].astype(str)).to_parquet(
+        out_dir / "score_history.parquet", index=False
+    )
+
+    manifest = {
+        "model_version": bundle.version,
+        "scored_at": latest["scored_at"].iloc[0] if len(latest) else None,
+        "n_companies": len(latest),
+        "n_high_risk": int((latest["risk_level"] == "high").sum()),
+        "latest_quarter": latest["quarter"].max() if len(latest) else None,
+        "threshold": bundle.threshold,
+    }
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    logger.info("Scored %d companies (%d high risk)", len(latest), manifest["n_high_risk"])
+    return out_dir
