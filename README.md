@@ -17,7 +17,7 @@ Lenders, investors and suppliers need early signals that a counterparty is deter
 | 2 | Quarterly company panel, cleaning, data validation | ✅ |
 | 3 | Distress labeling | ✅ |
 | 4 | Feature engineering + bias/slice analysis | ✅ |
-| 5 | Time-based splits + baselines | |
+| 5 | Time-based splits + baselines | ✅ |
 | 6 | XGBoost + Optuna tuning, MLflow tracking, SHAP | |
 | 7 | FastAPI inference service | |
 | 8 | Streamlit dashboard | |
@@ -144,6 +144,32 @@ Clip limits for outliers are **fitted on the training split only** (in the model
 - **Size:** $1–5B companies are distressed 5× as often as $20B+ companies (3.9% vs 0.7%).
 - **Era:** the base rate rose from 2.1% (2010–19) to 3.4% (2020+).
 - **Drift:** macro features are out of range in 2022–23 (inflation and rate shock), and are reported separately because their drift reflects the economic regime rather than data quality. Among firm-level features, the cash-flow family drifts mostly because XBRL coverage improved (operating cash flow missing 17% → 1.5%). Company age was capped at 5 years after the report showed it acting as a proxy for calendar time.
+
+## Evaluation design
+
+**Out-of-time splits** (`src/foresight/modeling/splits.py`), by calendar year so every evaluation period lies strictly after the data the model learned from:
+
+| Split | Years | Purpose |
+|---|---|---|
+| Train | 2010–2019 | fit |
+| Validation | 2020–2021 | early stopping, Optuna tuning, decision threshold |
+| Test | 2022–2023 | headline metrics, slice analysis |
+| Holdout | 2024+ | later out-of-time check |
+
+An **embargo** removes the last 2 quarters before each boundary: their labels describe quarters inside the next split, so keeping them would leak evaluation-period outcomes into training. Outlier clip limits are fitted on the training split only.
+
+**Metrics** (`src/foresight/modeling/metrics.py`):
+
+- **ROC-AUC** measures ranking quality. **PR-AUC** is more informative at a ~3% base rate.
+- **Recall / Precision @ top 5%** match how the tool is used: an analyst reviews the riskiest 5% of companies.
+- **Brier score** measures calibration. **F1** is reported at a threshold tuned on validation and applied unchanged to test.
+- **Onset ROC-AUC** is computed only on companies *not* in distress today. This separates genuine early warning from "companies in trouble stay in trouble".
+
+**Baselines the model must beat** (`src/foresight/modeling/baselines.py`):
+
+1. **Persistence:** predict distress next if distressed now.
+2. **Signal count:** rank by how many of the five warning signals are active today.
+3. **Logistic regression:** winsorise, median-impute with missing-indicators, scale, L2-regularised and class-balanced.
 
 ## Repository layout
 
