@@ -22,7 +22,7 @@ Lenders, investors and suppliers need early signals that a counterparty is deter
 | 5 | Time-based splits + baselines | ✅ |
 | 6 | XGBoost + Optuna tuning, MLflow tracking, SHAP | ✅ |
 | 7 | FastAPI inference service | ✅ |
-| 8 | Streamlit dashboard | |
+| 8 | Streamlit dashboard | ✅ |
 | 9 | Orchestration (DVC + Airflow) in Docker Compose | |
 | 10 | Drift monitoring + automated retraining | |
 | 11 | Cloud deployment on GCP (Cloud Run + Terraform) | |
@@ -248,6 +248,21 @@ curl -X POST localhost:8000/predict -H "Content-Type: application/json" -d '{"ti
 **Batch scoring** only covers *active* companies: their latest filing must be within the last 4 quarters and they must still be ≥ $1B at that filing, so acquired, delisted or shrunken companies drop off the watchlist. Every score carries `model_version` and `scored_at` for traceability. On the 2026Q3 data, 62 of 2,564 active companies score above the validation-tuned threshold.
 
 **Known limitation.** The label is accounting-based, so well-funded pre-revenue companies (clinical-stage biotechs, mining developers, early-stage aerospace) with ≥ $1B in assets but sustained losses and cash burn rank highly. That reflects their accounting profile rather than near-term default risk. A market-data or credit-event label would separate the two; see *Next steps*.
+
+## Dashboard
+
+```bash
+uv run streamlit run src/foresight/dashboard/app.py   # http://localhost:8501
+```
+
+| Page | What it shows |
+|---|---|
+| **Watchlist** | active companies above an adjustable probability threshold; sector and size filters; CSV export |
+| **Company explorer** | current probability and risk band, quarterly risk trend, and the SHAP drivers of the latest score |
+| **Model health** | model card (test ROC-AUC, Recall@5%, PR-AUC, quality gate), baseline comparison table, global SHAP importance, per-slice performance |
+| **Monitoring** | latest drift report: status, alerting features, retrain recommendation |
+
+The dashboard reads the files the pipeline writes (`artifacts/model`, `artifacts/scores`, `artifacts/monitoring`). Its data-access layer is plain pandas and unit-tested, and the Streamlit script itself is smoke-tested headlessly with `streamlit.testing.AppTest`.
 
 ## Repository layout
 
