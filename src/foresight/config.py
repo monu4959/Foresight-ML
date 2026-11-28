@@ -36,6 +36,12 @@ class Settings(BaseSettings):
 
     # --- Modelling ---------------------------------------------------------
     prediction_horizon: int = Field(default=2, ge=1, le=8, description="Quarters ahead.")
+    distress_min_signals: int = Field(
+        default=4, ge=1, le=5, description="Warning signals (of 5) that define distress."
+    )
+    min_total_assets: float = Field(
+        default=1e9, ge=0, description="Modelling universe: total assets at quarter t (USD)."
+    )
     train_years: YearRange = (2010, 2019)
     val_years: YearRange = (2020, 2021)
     test_years: YearRange = (2022, 2023)

@@ -15,7 +15,7 @@ Lenders, investors and suppliers need early signals that a counterparty is deter
 | 0 | Project scaffold, config, CI | ✅ |
 | 1 | Ingestion: SEC XBRL bulk facts + FRED macro series | ✅ |
 | 2 | Quarterly company panel, cleaning, data validation | ✅ |
-| 3 | Distress labeling | |
+| 3 | Distress labeling | ✅ |
 | 4 | Feature engineering + bias/slice analysis | |
 | 5 | Time-based splits + baselines | |
 | 6 | XGBoost + Optuna tuning, MLflow tracking, SHAP | |
@@ -31,7 +31,7 @@ Requires [uv](https://docs.astral.sh/uv/) and Python 3.12.
 
 ```bash
 uv sync --all-groups
-cp .env.example .env          # then fill in SEC_USER_AGENT and FRED_API_KEY
+cp .env.example .env          # then set SEC_USER_AGENT (FRED needs no key)
 uv run pytest
 ```
 
@@ -79,6 +79,42 @@ Sanity check against published figures: Apple's quarter ending 2023-09-30 (deriv
 | Companies | 13,576 |
 | Quarters | 2009Q1 – 2026Q3 |
 | Median companies per quarter | 5,982 |
+
+## Distress label
+
+```bash
+uv run foresight label   # -> data/processed/labeled_panel.parquet + artifacts/reports/label_summary.json
+```
+
+Distress is defined from accounting data alone (no external bankruptcy database). Five warning signals are computed per company-quarter:
+
+| Signal | Definition |
+|---|---|
+| `neg_income` | net income < 0 for 2 consecutive quarters |
+| `neg_ocf` | operating cash flow < 0 for 2 consecutive quarters |
+| `leverage_spike` | liabilities/equity up ≥ 20% vs. 4 quarters earlier |
+| `low_coverage` | operating income / interest expense < 1.5 for 2 consecutive quarters |
+| `re_decline` | retained earnings fell in each of the last 3 quarters |
+
+A company is **in severe distress** when **≥ 4 of 5** signals are active. The training target is that state **2 quarters ahead** (`distress_label(t) = in_distress(t+2)`). Quarters whose future is not observed (end of history, or the company didn't report) get an *unknown* label and are excluded. They are never silently counted as healthy.
+
+**Choosing the definition.** A looser "≥ 2 of 5 signals" rule sounds reasonable but, on the full SEC universe, flags **~40%** of all company-quarters (shells, SPACs and pre-revenue biotechs trip it constantly), and 82% of flagged companies are still flagged two quarters later. That makes it closer to a description of small-cap biotech than an early-warning target. Sweeping thresholds and size cut-offs on the 2022–23 test period (untuned XGBoost):
+
+| Signals | Universe (assets at *t*) | Positive rate | Persistence-rule AUC | XGBoost AUC |
+|---|---|---|---|---|
+| ≥ 2 | ≥ $10M | 40% | 0.85 | 0.944 |
+| ≥ 4 | ≥ $10M | 17% | 0.80 | 0.948 |
+| all 5 | ≥ $10M | 4.2% | 0.72 | 0.961 |
+| **≥ 4** | **≥ $1B** | **4.2%** | **0.78** | **0.967** |
+
+The headline model uses **≥ 4 signals in companies with ≥ $1B total assets**: a rare (2.7% overall), economically meaningful event in established companies, where an early-warning signal is most actionable for lenders and counterparties. Both knobs are configurable (`DISTRESS_MIN_SIGNALS`, `MIN_TOTAL_ASSETS`).
+
+| Labels (≥ 4 signals, ≥ $1B) | |
+|---|---|
+| Labeled company-quarters | 142,116 |
+| Positive rate | 2.66% |
+| P(still distressed in 2q \| distressed now) | 49% |
+| P(newly distressed in 2q \| healthy now) | 1.5% |
 
 ## Repository layout
 

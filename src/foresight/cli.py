@@ -67,6 +67,25 @@ def _build_panel() -> None:
         logging.warning(w)
 
 
+def _label() -> None:
+    import json
+
+    from foresight.labeling.distress import add_distress_label, label_summary
+    from foresight.panel.build import load_panel, save_panel
+
+    s = get_settings()
+    panel = load_panel(s.processed_dir / "panel.parquet")
+    labeled = add_distress_label(
+        panel, horizon=s.prediction_horizon, min_signals=s.distress_min_signals
+    )
+    out = save_panel(labeled, s.processed_dir / "labeled_panel.parquet")
+    summary = label_summary(labeled, s.min_total_assets)
+    report = s.artifacts_dir / "reports" / "label_summary.json"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(json.dumps(summary, indent=2))
+    logging.info("Saved %s; summary: %s", out, summary)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Parse arguments and dispatch."""
     parser = argparse.ArgumentParser(prog="foresight")
@@ -77,6 +96,7 @@ def main(argv: list[str] | None = None) -> int:
     ingest.add_argument("--force", action="store_true", help="Re-download even if cached")
 
     sub.add_parser("panel", help="Build and validate the company-quarter panel")
+    sub.add_parser("label", help="Attach forward-looking distress labels")
 
     args = parser.parse_args(argv)
     logging.basicConfig(
@@ -90,6 +110,8 @@ def main(argv: list[str] | None = None) -> int:
             _ingest_sec(args.force)
     elif args.command == "panel":
         _build_panel()
+    elif args.command == "label":
+        _label()
     return 0
 
 

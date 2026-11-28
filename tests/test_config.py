@@ -32,3 +32,9 @@ def test_derived_paths(tmp_path):
     s = Settings(_env_file=None, data_dir=tmp_path)
     assert s.raw_dir == tmp_path / "raw"
     assert s.warehouse_path.suffix == ".duckdb"
+
+
+def test_label_and_universe_defaults():
+    s = Settings(_env_file=None)
+    assert s.distress_min_signals == 4
+    assert s.min_total_assets == 1e9
