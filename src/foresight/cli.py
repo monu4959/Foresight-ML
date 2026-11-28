@@ -128,6 +128,42 @@ def _features() -> None:
     logging.info("Bias report: %s", report)
 
 
+def _train(n_trials: int) -> None:
+    from foresight.modeling.splits import SplitConfig
+    from foresight.modeling.train import (
+        TrainConfig,
+        metrics_table,
+        shrink_for_training,
+        train_model,
+    )
+    from foresight.panel.build import load_panel
+
+    s = get_settings()
+    feats = shrink_for_training(
+        load_panel(s.processed_dir / "features.parquet"), s.min_total_assets
+    )
+    split_cfg = SplitConfig(
+        train_years=s.train_years,
+        val_years=s.val_years,
+        test_years=s.test_years,
+        horizon=s.prediction_horizon,
+        holdout_from=s.test_years[1] + 1,
+        min_total_assets=s.min_total_assets,
+    )
+    result = train_model(
+        feats,
+        split_cfg,
+        TrainConfig(n_trials=n_trials, seed=s.random_seed),
+        out_dir=s.artifacts_dir / "model",
+        mlflow_uri=f"sqlite:///{(s.artifacts_dir / 'mlflow.db').as_posix()}",
+    )
+    print("\nTest-set comparison:\n" + metrics_table(result.metrics, "test").to_string())
+    if "xgb_final_holdout" in result.metrics:
+        print("\nLater holdout:\n" + metrics_table(result.metrics, "holdout").to_string())
+    if not result.passed_gate:
+        raise SystemExit("Quality gate failed: test ROC-AUC below threshold")
+
+
 def main(argv: list[str] | None = None) -> int:
     """Parse arguments and dispatch."""
     parser = argparse.ArgumentParser(prog="foresight")
@@ -141,6 +177,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("label", help="Attach forward-looking distress labels")
     sub.add_parser("profiles", help="Fetch SIC/sector per company from SEC submissions")
     sub.add_parser("features", help="Engineer model features")
+    train = sub.add_parser("train", help="Tune, train, evaluate and package the model")
+    train.add_argument("--trials", type=int, default=25)
 
     args = parser.parse_args(argv)
     logging.basicConfig(
@@ -160,6 +198,8 @@ def main(argv: list[str] | None = None) -> int:
         _profiles()
     elif args.command == "features":
         _features()
+    elif args.command == "train":
+        _train(args.trials)
     return 0
 
 

@@ -4,6 +4,8 @@
 
 > 🚧 Under active development. See the roadmap below for progress.
 
+**Results (2022–23 out-of-time test set):** ROC-AUC **0.972**, PR-AUC **0.656**, Recall@top-5% **0.64**. On companies that are healthy today, ROC-AUC is **0.960** (catching new distress, not just persistence). On the later 2024+ holdout: ROC-AUC **0.974**, Recall@top-5% **0.80**.
+
 ## Problem
 
 Lenders, investors and suppliers need early signals that a counterparty is deteriorating. Foresight-ML builds a quarterly panel of every SEC filer's fundamentals, joins macro conditions, and scores each company-quarter with a probability of distress over the next prediction horizon.
@@ -18,7 +20,7 @@ Lenders, investors and suppliers need early signals that a counterparty is deter
 | 3 | Distress labeling | ✅ |
 | 4 | Feature engineering + bias/slice analysis | ✅ |
 | 5 | Time-based splits + baselines | ✅ |
-| 6 | XGBoost + Optuna tuning, MLflow tracking, SHAP | |
+| 6 | XGBoost + Optuna tuning, MLflow tracking, SHAP | ✅ |
 | 7 | FastAPI inference service | |
 | 8 | Streamlit dashboard | |
 | 9 | Orchestration (DVC + Airflow) in Docker Compose | |
@@ -170,6 +172,48 @@ An **embargo** removes the last 2 quarters before each boundary: their labels de
 1. **Persistence:** predict distress next if distressed now.
 2. **Signal count:** rank by how many of the five warning signals are active today.
 3. **Logistic regression:** winsorise, median-impute with missing-indicators, scale, L2-regularised and class-balanced.
+
+## Model & results
+
+```bash
+uv run foresight train --trials 25   # -> artifacts/model/ (+ every run in MLflow)
+uv run mlflow ui --backend-store-uri sqlite:///artifacts/mlflow.db
+```
+
+`src/foresight/modeling/train.py`:
+
+1. Baselines fitted and scored.
+2. XGBoost with class weighting (`scale_pos_weight` ≈ 49) and early stopping on validation ROC-AUC.
+3. **Optuna** TPE search (25 trials) over depth, learning rate, subsampling, column sampling, min child weight, L1/L2 and gamma. Every trial is a nested MLflow run.
+4. Decision threshold chosen on validation (max F1).
+5. **Refit on train + validation**, with the number of trees scaled to the larger set.
+6. Test and holdout evaluation, per-slice metrics, and SHAP (XGBoost TreeSHAP via `pred_contribs`).
+7. Model package written: booster, train-fitted preprocessor, and `manifest.json` (version, metrics, params, data fingerprint, MLflow run id).
+8. **Quality gate:** the run exits non-zero if test ROC-AUC < 0.80.
+
+![Model vs baselines](docs/images/model_vs_baselines.png)
+
+| 2022–23 test set (14,569 company-quarters, 4.7% positive) | ROC-AUC | PR-AUC | Recall@5% | Precision@5% | Brier | Onset ROC-AUC |
+|---|---|---|---|---|---|---|
+| Persistence rule | 0.777 | 0.352 | 0.574 | 0.536 | 0.040 | 0.500 |
+| Signal-count rule | 0.933 | 0.482 | 0.583 | 0.545 | 0.056 | 0.873 |
+| Logistic regression | 0.964 | 0.625 | 0.609 | 0.569 | 0.094 | 0.945 |
+| **XGBoost (tuned)** | **0.972** | **0.656** | **0.637** | **0.595** | 0.044 | **0.960** |
+| XGBoost, 2024+ holdout (1.8% positive) | 0.974 | 0.441 | 0.802 | 0.290 | 0.023 | 0.966 |
+
+**Reading the numbers.**
+- *Persistence* ("still in trouble") explains part of the problem but has no ranking ability among healthy firms (onset AUC 0.50).
+- The tuned model keeps **0.960 AUC on currently-healthy companies**, so it flags deterioration *before* the warning signals fire.
+- At the validation-tuned threshold, test F1 is 0.60.
+- With 4.7% positives, a perfect ranking would put almost every distressed company in the top 5%. The model's top 5% catches 64% of them at 60% precision. In the 2024+ holdout (1.8% positives) the same cut catches 80%.
+
+**What drives predictions.** The top drivers are current and recent profitability (net income, ROA, losses in the last 4 quarters), interest coverage, and how many warning signals are already active, followed by leverage *changes* and cash-flow trends.
+
+![SHAP importance](docs/images/shap_importance.png)
+
+**Per-slice performance** ([docs/reports/slice_metrics.csv](docs/reports/slice_metrics.csv)): no sector, size band or year falls more than 3.3 points of ROC-AUC below the overall score (worst: Retail 0.939, Services 0.945; best: Finance 0.981). This is well inside the 10-point tolerance, so no slice-specific thresholds are applied. Recall@5% is lower in the $1–5B band (0.47), because that band holds most positives (7.4% base rate) and a fixed top-5% cut cannot reach them all.
+
+**Tuning note.** The best trial sits at the edges of the search space (learning rate 0.01, depth 8), so a wider search is a cheap next experiment.
 
 ## Repository layout
 
