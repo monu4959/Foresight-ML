@@ -301,10 +301,12 @@ docker compose --profile airflow up -d                # Airflow UI :8080 (needs 
 ingest_sec   ingest_fred
         \     /
          panel
-        /         label    profiles
+        /     \
+    label    profiles
         \     /
        features
-      /    |      drift  train  score
+      /    |    \
+  drift  train  score
 ```
 
 **Airflow** (`orchestration/dags/foresight_pipeline.py`) has two DAGs, verified to load without import errors in the official `apache/airflow:2.10.5` image:
