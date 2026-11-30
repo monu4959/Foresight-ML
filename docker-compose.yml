@@ -1,0 +1,74 @@
+# Local stack.
+#   docker compose up -d                      API + dashboard + MLflow UI
+#   docker compose --profile pipeline run --rm pipeline   full retrain (DVC)
+#   docker compose --profile airflow up -d    Airflow scheduler/UI (needs ~2 GB RAM)
+x-app: &app
+  build:
+    context: .
+    dockerfile: docker/Dockerfile
+  image: foresight-ml:latest
+  env_file:
+    - path: .env
+      required: false
+  volumes:
+    - ./data:/app/data
+    - ./artifacts:/app/artifacts
+  restart: unless-stopped
+
+services:
+  api:
+    <<: *app
+    command: ["foresight", "serve", "--host", "0.0.0.0", "--port", "8000"]
+    ports: ["8000:8000"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  dashboard:
+    <<: *app
+    command:
+      ["streamlit", "run", "src/foresight/dashboard/app.py",
+       "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true"]
+    ports: ["8501:8501"]
+
+  mlflow:
+    <<: *app
+    command:
+      ["mlflow", "server", "--host", "0.0.0.0", "--port", "5000", "--workers", "1",
+       "--backend-store-uri", "sqlite:////app/artifacts/mlflow.db",
+       "--default-artifact-root", "/app/artifacts/mlruns",
+       "--allowed-hosts", "*"]
+    ports: ["5000:5000"]
+
+  pipeline:
+    <<: *app
+    profiles: ["pipeline"]
+    restart: "no"
+    volumes:
+      - ./data:/app/data
+      - ./artifacts:/app/artifacts
+    command: ["sh", "-c", "foresight ingest all && foresight panel && foresight label && foresight profiles && foresight features && foresight train && foresight score && foresight drift"]
+
+  airflow:
+    profiles: ["airflow"]
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.airflow
+    image: foresight-airflow:latest
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/dags
+      FORESIGHT_DATA_DIR: /opt/foresight/data
+      DATA_DIR: /opt/foresight/data
+      ARTIFACTS_DIR: /opt/foresight/artifacts
+    volumes:
+      - ./orchestration/dags:/opt/airflow/dags
+      - ./data:/opt/foresight/data
+      - ./artifacts:/opt/foresight/artifacts
+    ports: ["8080:8080"]
+    command: ["airflow", "standalone"]

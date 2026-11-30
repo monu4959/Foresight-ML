@@ -37,6 +37,7 @@ dev = [
     "types-requests",
     "responses>=0.25",
     "httpx>=0.27",
+    "dvc>=3.55",
 ]
 
 [build-system]

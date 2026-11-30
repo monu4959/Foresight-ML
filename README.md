@@ -23,7 +23,7 @@ Lenders, investors and suppliers need early signals that a counterparty is deter
 | 6 | XGBoost + Optuna tuning, MLflow tracking, SHAP | ✅ |
 | 7 | FastAPI inference service | ✅ |
 | 8 | Streamlit dashboard | ✅ |
-| 9 | Orchestration (DVC + Airflow) in Docker Compose | |
+| 9 | Orchestration (DVC + Airflow) in Docker Compose | ✅ |
 | 10 | Drift monitoring + automated retraining | ✅ |
 | 11 | Cloud deployment on GCP (Cloud Run + Terraform) | |
 
@@ -282,6 +282,37 @@ uv run foresight drift   # -> artifacts/monitoring/drift_report.json (+ retrain_
 Macro features are reported but excluded from the trigger, because scoring through a new economic regime is the model's job, not a data defect. When any trigger fires, `retrain_flag.json` is written; the orchestrator's branch task reads it and launches the retraining DAG, whose quality gate decides whether the new model ships.
 
 **What the first run found.** On 2025Q4–2026Q3 data the importance-weighted PSI was **0.19** and a retrain was recommended. The top drifting features were `interest_expense` (PSI 1.57), `interest_to_assets` (1.51) and `interest_coverage` (0.75), the model's #2 feature. Tracing it back to the raw facts showed a **US-GAAP taxonomy change**: filers using the `InterestExpense` tag fell from ~4,300 (2020–22) to 1,347 (2025) as companies moved to `InterestExpenseNonoperating`, `InterestExpenseOperating` and `InterestExpenseDebt`. Recent companies therefore looked as if they had no interest expense at all. This was a data-pipeline break rather than an economic shift, and it was caught by the monitor rather than by a silently degrading model. The fix follows in the next commit.
+
+## Running the stack: Docker, DVC, Airflow
+
+**Docker Compose.** One image (`docker/Dockerfile`, Python 3.12 slim, non-root, dependencies installed from `uv.lock`) runs every service:
+
+```bash
+docker compose up -d                                  # API :8000, dashboard :8501, MLflow :5000
+docker compose --profile pipeline run --rm pipeline   # end-to-end rebuild inside a container
+docker compose --profile airflow up -d                # Airflow UI :8080 (needs ~2 GB RAM)
+```
+
+`data/` and `artifacts/` are mounted volumes, so containers share the pipeline outputs. The API has a health check, and MLflow runs a single worker (2.3 → 1.1 GB RAM).
+
+**DVC** (`dvc.yaml`) describes the 9-stage pipeline with explicit inputs and outputs. `uv run dvc repro` re-runs only what changed (a change to `src/foresight/features` re-runs features → train → score/drift but not ingestion), and `dvc metrics show` reads panel, label, model and drift metrics. All raw data comes from public SEC/FRED endpoints, so every artifact can be rebuilt from scratch.
+
+```
+ingest_sec   ingest_fred
+        \     /
+         panel
+        /         label    profiles
+        \     /
+       features
+      /    |      drift  train  score
+```
+
+**Airflow** (`orchestration/dags/foresight_pipeline.py`) has two DAGs, verified to load without import errors in the official `apache/airflow:2.10.5` image:
+
+- `foresight_refresh` (weekly): ingest → panel → label → profiles → features → score → drift check → **branch**. If the drift monitor wrote `retrain_flag.json`, it triggers `foresight_retrain`; otherwise it does nothing. Both branches were tested with `airflow tasks test` against a real flag.
+- `foresight_retrain` (triggered): train with quality gate → re-score → new drift baseline. A model that fails the gate exits non-zero, so it is never promoted.
+
+Tasks call the `foresight` CLI in an isolated virtualenv inside the Airflow image (`docker/Dockerfile.airflow`), keeping Airflow's and the project's dependencies separate.
 
 ## Repository layout
 

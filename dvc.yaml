@@ -1,0 +1,102 @@
+# Reproducible pipeline: `uv run dvc repro` re-runs only stages whose code,
+# inputs or settings changed. Raw data comes from public SEC/FRED endpoints,
+# so every output can be rebuilt from scratch.
+stages:
+  ingest_fred:
+    cmd: python -m foresight.cli ingest fred
+    deps:
+      - src/foresight/ingestion/fred.py
+    outs:
+      - data/raw/fred/macro_quarterly.parquet
+
+  ingest_sec:
+    cmd: python -m foresight.cli ingest sec
+    deps:
+      - src/foresight/ingestion/sec.py
+      - src/foresight/ingestion/http.py
+    outs:
+      - data/raw/sec/companyfacts.zip:
+          cache: false # 1.4 GB public download; not cached by DVC
+          persist: true # keep between runs; `foresight ingest sec --force` refreshes it
+      - data/interim/sec_facts_long.parquet
+      - data/raw/sec/company_tickers.parquet
+
+  panel:
+    cmd: python -m foresight.cli panel
+    deps:
+      - src/foresight/panel
+      - data/interim/sec_facts_long.parquet
+      - data/raw/fred/macro_quarterly.parquet
+    outs:
+      - data/processed/panel.parquet
+    metrics:
+      - artifacts/reports/panel_validation.json:
+          cache: false
+
+  label:
+    cmd: python -m foresight.cli label
+    deps:
+      - src/foresight/labeling
+      - data/processed/panel.parquet
+    outs:
+      - data/processed/labeled_panel.parquet
+    metrics:
+      - artifacts/reports/label_summary.json:
+          cache: false
+
+  profiles:
+    cmd: python -m foresight.cli profiles
+    deps:
+      - data/processed/panel.parquet
+    outs:
+      - data/raw/sec/company_profiles.parquet:
+          persist: true # incremental cache of SEC submissions lookups
+
+  features:
+    cmd: python -m foresight.cli features
+    deps:
+      - src/foresight/features
+      - data/processed/labeled_panel.parquet
+      - data/raw/sec/company_profiles.parquet
+    outs:
+      - data/processed/features.parquet
+      - artifacts/reports/bias:
+          cache: false
+
+  train:
+    cmd: python -m foresight.cli train --trials 25
+    deps:
+      - src/foresight/modeling
+      - data/processed/features.parquet
+    outs:
+      - artifacts/model/model.json
+      - artifacts/model/preprocessor.joblib
+      - artifacts/model/manifest.json:
+          cache: false
+      - artifacts/model/shap_importance.csv:
+          cache: false
+      - artifacts/model/slice_metrics.csv:
+          cache: false
+    metrics:
+      - artifacts/model/metrics.json:
+          cache: false
+
+  score:
+    cmd: python -m foresight.cli score
+    deps:
+      - src/foresight/serving
+      - artifacts/model/model.json
+      - data/processed/features.parquet
+    outs:
+      - artifacts/scores:
+          cache: false
+
+  drift:
+    cmd: python -m foresight.cli drift
+    deps:
+      - src/foresight/monitoring
+      - artifacts/model/model.json
+      - data/processed/features.parquet
+    metrics:
+      - artifacts/monitoring/drift_report.json:
+          cache: false
