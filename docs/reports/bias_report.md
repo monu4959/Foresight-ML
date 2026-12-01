@@ -24,7 +24,7 @@ Rows analysed: 142,116. Overall positive rate: 3.10%.
 
 ## Feature drift: training period vs. later period (PSI)
 
-Firm-level features: 15 at PSI >= 0.25 (alert), 18 at >= 0.1 (warn), 122 total.
+Firm-level features: 16 at PSI >= 0.25 (alert), 20 at >= 0.1 (warn), 131 total.
 
 | feature | kind | psi | status |
 |---|---|---|---|

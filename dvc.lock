@@ -21,13 +21,13 @@ stages:
       size: 3298
     - path: src/foresight/ingestion/sec.py
       hash: md5
-      md5: 585cfb0bb1712c53117c36f5b2e2d156
-      size: 11412
+      md5: 947e47a68818b2b0a8b0dd185a86f902
+      size: 11872
     outs:
     - path: data/interim/sec_facts_long.parquet
       hash: md5
-      md5: ac712e24366fb7434b0369f8afad9752
-      size: 172559590
+      md5: 482bee8067364db92e392c96cce8c2ec
+      size: 176961903
     - path: data/raw/sec/company_tickers.parquet
       hash: md5
       md5: d715bbd2fcccd2de58f8abfb90dc6f68
@@ -41,17 +41,17 @@ stages:
     deps:
     - path: data/interim/sec_facts_long.parquet
       hash: md5
-      md5: ac712e24366fb7434b0369f8afad9752
-      size: 172559590
+      md5: 482bee8067364db92e392c96cce8c2ec
+      size: 176961903
     - path: data/raw/fred/macro_quarterly.parquet
       hash: md5
       md5: bf4c88e9716500330442715bd620c9e1
       size: 11823
     - path: src/foresight/panel
       hash: md5
-      md5: b80b52d5d2b4a2b0bd4ea38ab7089a96.dir
-      size: 42612
-      nfiles: 6
+      md5: 120b01e7597b876fed6f4c68a41a67e7.dir
+      size: 53969
+      nfiles: 8
     outs:
     - path: artifacts/reports/panel_validation.json
       hash: md5
@@ -59,36 +59,40 @@ stages:
       size: 497
     - path: data/processed/panel.parquet
       hash: md5
-      md5: 8f9547302a173c92cca671184500c491
-      size: 61604271
+      md5: 173ffc82efb54e38ff3e388fff962d8c
+      size: 63662226
   label:
     cmd: python -m foresight.cli label
     deps:
+    - path: data/interim/sec_events.parquet
+      hash: md5
+      md5: 8292466c9b1bab29e74492ef6299706c
+      size: 124174
     - path: data/processed/panel.parquet
       hash: md5
-      md5: 8f9547302a173c92cca671184500c491
-      size: 61604271
+      md5: 173ffc82efb54e38ff3e388fff962d8c
+      size: 63662226
     - path: src/foresight/labeling
       hash: md5
-      md5: 9eb1b5dd4169ea99523568d8abeeed5c.dir
-      size: 14757
-      nfiles: 4
+      md5: f4f51c82cc8d04156d2f1363e7e01cf8.dir
+      size: 31331
+      nfiles: 6
     outs:
     - path: artifacts/reports/label_summary.json
       hash: md5
-      md5: f30a86b1c04b531def34a68a853e9920
-      size: 413
+      md5: c806e6e06160f7578f89cf2090fc0d7e
+      size: 649
     - path: data/processed/labeled_panel.parquet
       hash: md5
-      md5: 90032d09484395c9509ce8988bdf47ca
-      size: 62059697
+      md5: e8d259dccadbb0689c5341063cfedd26
+      size: 64157983
   profiles:
     cmd: python -m foresight.cli profiles
     deps:
     - path: data/processed/panel.parquet
       hash: md5
-      md5: 8f9547302a173c92cca671184500c491
-      size: 61604271
+      md5: 173ffc82efb54e38ff3e388fff962d8c
+      size: 63662226
     outs:
     - path: data/raw/sec/company_profiles.parquet
       hash: md5
@@ -99,97 +103,101 @@ stages:
     deps:
     - path: data/processed/labeled_panel.parquet
       hash: md5
-      md5: 90032d09484395c9509ce8988bdf47ca
-      size: 62059697
+      md5: e8d259dccadbb0689c5341063cfedd26
+      size: 64157983
     - path: data/raw/sec/company_profiles.parquet
       hash: md5
       md5: 1a4b4ec2bda0f1efdecaec8557ff5b87
       size: 433992
     - path: src/foresight/features
       hash: md5
-      md5: 6d81e7a77e9b3609d5906ef5b65f92c7.dir
-      size: 41924
+      md5: 6926716c1cf9c54072eeb496a00a7b23.dir
+      size: 44255
       nfiles: 6
     outs:
     - path: artifacts/reports/bias
       hash: md5
-      md5: 67acc6df0e42af935a3cc52b5ce3baab.dir
-      size: 10601
+      md5: 02e0d54d36dbd379b13015161ef5d643.dir
+      size: 10982
       nfiles: 3
     - path: data/processed/features.parquet
       hash: md5
-      md5: b00776fda31075de1e47f78958fb5b8b
-      size: 255999523
+      md5: 5e929c6a25c459e47e32f806ca3b6b50
+      size: 270201848
   train:
     cmd: python -m foresight.cli train --trials 25
     deps:
     - path: data/processed/features.parquet
       hash: md5
-      md5: b00776fda31075de1e47f78958fb5b8b
-      size: 255999523
+      md5: 5e929c6a25c459e47e32f806ca3b6b50
+      size: 270201848
     - path: src/foresight/modeling
       hash: md5
-      md5: 7ecf0710cd5f295a83ec2de39e1ebb2d.dir
-      size: 61265
-      nfiles: 12
+      md5: 54c0d186c37468024bee03de1d69539d.dir
+      size: 71479
+      nfiles: 14
     outs:
+    - path: artifacts/model/calibration.csv
+      hash: md5
+      md5: 34ff938c173bec0a40b9d0260434fcf0
+      size: 2419
     - path: artifacts/model/manifest.json
       hash: md5
-      md5: 141b633cf067a43f5c34bb097e9fa649
-      size: 9129
+      md5: 12d0ef7993f02588e4b343cc94313004
+      size: 10070
     - path: artifacts/model/metrics.json
       hash: md5
-      md5: 9e712937c76bc2accaefca549ff205fe
-      size: 732
+      md5: 3e5aab2e4232a35d033f3a81bd72d183
+      size: 937
     - path: artifacts/model/model.json
       hash: md5
-      md5: a0f613b4a8fd3769470333c59f05ef85
-      size: 4118516
+      md5: d3c2e0f5d71e0bcea52b2fefa4640480
+      size: 2030144
     - path: artifacts/model/preprocessor.joblib
       hash: md5
-      md5: 240567343fbddda1e9e468f97e868166
-      size: 18418
+      md5: e21346f936deb0bc65ff63351baeb862
+      size: 19686
     - path: artifacts/model/shap_importance.csv
       hash: md5
-      md5: 8e768af957f04c0ae504767f9b3fc6de
-      size: 5654
+      md5: d4673a4256fc4c4179f39008dacf28a6
+      size: 6006
     - path: artifacts/model/slice_metrics.csv
       hash: md5
-      md5: 5f197d1df0e8df502b631042331545f8
-      size: 1371
+      md5: a1cf222121c6f98192e29919481041d9
+      size: 1415
   score:
     cmd: python -m foresight.cli score
     deps:
     - path: artifacts/model/model.json
       hash: md5
-      md5: a0f613b4a8fd3769470333c59f05ef85
-      size: 4118516
+      md5: d3c2e0f5d71e0bcea52b2fefa4640480
+      size: 2030144
     - path: data/processed/features.parquet
       hash: md5
-      md5: b00776fda31075de1e47f78958fb5b8b
-      size: 255999523
+      md5: 5e929c6a25c459e47e32f806ca3b6b50
+      size: 270201848
     - path: src/foresight/serving
       hash: md5
-      md5: 3b4d4b186f5bd638258e4ecb58d0cb2f.dir
-      size: 40090
+      md5: c7f9f738d810c8eee15ed6114a162be8.dir
+      size: 44783
       nfiles: 8
     outs:
     - path: artifacts/scores
       hash: md5
-      md5: 62c2db1e441db66b956ee7225cff5f97.dir
-      size: 1170771
+      md5: 47249dfcb5912a8590ee8398c0d5f716.dir
+      size: 3243207
       nfiles: 3
   drift:
     cmd: python -m foresight.cli drift
     deps:
     - path: artifacts/model/model.json
       hash: md5
-      md5: a0f613b4a8fd3769470333c59f05ef85
-      size: 4118516
+      md5: d3c2e0f5d71e0bcea52b2fefa4640480
+      size: 2030144
     - path: data/processed/features.parquet
       hash: md5
-      md5: b00776fda31075de1e47f78958fb5b8b
-      size: 255999523
+      md5: 5e929c6a25c459e47e32f806ca3b6b50
+      size: 270201848
     - path: src/foresight/monitoring
       hash: md5
       md5: 225dc5266e6a25562e771cb35b4e9faf.dir
@@ -198,5 +206,66 @@ stages:
     outs:
     - path: artifacts/monitoring/drift_report.json
       hash: md5
-      md5: a1bf0a23f63e756f4ebb1e7af9020df6
-      size: 3323
+      md5: 106ea5d589f3f0857d9d08a995842267
+      size: 3328
+  ingest_events:
+    cmd: python -m foresight.cli ingest events
+    deps:
+    - path: data/interim/sec_facts_long.parquet
+      hash: md5
+      md5: 482bee8067364db92e392c96cce8c2ec
+      size: 176961903
+    - path: src/foresight/ingestion/events.py
+      hash: md5
+      md5: 8953cdf35f4a469650757d3f2630474e
+      size: 4989
+    outs:
+    - path: data/interim/sec_events.parquet
+      hash: md5
+      md5: 8292466c9b1bab29e74492ef6299706c
+      size: 124174
+    - path: data/raw/sec/submissions.zip
+      hash: md5
+      md5: cde7683529b4da65dd0bc1f04390c12f
+      size: 1578870090
+  train_credit:
+    cmd: python -m foresight.cli train --target credit --trials 25
+    deps:
+    - path: data/processed/features.parquet
+      hash: md5
+      md5: 5e929c6a25c459e47e32f806ca3b6b50
+      size: 270201848
+    - path: src/foresight/modeling
+      hash: md5
+      md5: 54c0d186c37468024bee03de1d69539d.dir
+      size: 71479
+      nfiles: 14
+    outs:
+    - path: artifacts/model_credit/calibration.csv
+      hash: md5
+      md5: 2a56e209044dc6678cfda6ec6e5d1a3b
+      size: 2632
+    - path: artifacts/model_credit/manifest.json
+      hash: md5
+      md5: 35b69a88eb9a7bc2b67d2580ae7824e2
+      size: 10119
+    - path: artifacts/model_credit/metrics.json
+      hash: md5
+      md5: dc71b687e005502dc073b89638771362
+      size: 939
+    - path: artifacts/model_credit/model.json
+      hash: md5
+      md5: 44f14a87355f40e2d3b059a66e398460
+      size: 2026303
+    - path: artifacts/model_credit/preprocessor.joblib
+      hash: md5
+      md5: dc1f4bb5c8c82dc1f0bd86eccd55be5e
+      size: 19686
+    - path: artifacts/model_credit/shap_importance.csv
+      hash: md5
+      md5: da163f6d6f86bb2e0a9853ccb82b664a
+      size: 5980
+    - path: artifacts/model_credit/slice_metrics.csv
+      hash: md5
+      md5: 3790a7c37647a0488d3b119756e5135d
+      size: 1488
