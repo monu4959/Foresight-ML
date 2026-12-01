@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 import xgboost as xgb
 
+from foresight.modeling.calibration import PlattCalibrator
 from foresight.modeling.preprocess import Winsorizer
 
 
@@ -24,6 +25,7 @@ class ModelBundle:
     winsorizer: Winsorizer
     features: list[str]
     manifest: dict[str, Any]
+    calibrator: PlattCalibrator | None = None
 
     @classmethod
     def load(cls, model_dir: Path) -> ModelBundle:
@@ -32,7 +34,7 @@ class ModelBundle:
         booster.load_model(model_dir / "model.json")
         prep = joblib.load(model_dir / "preprocessor.joblib")
         manifest = json.loads((model_dir / "manifest.json").read_text())
-        return cls(booster, prep["winsorizer"], prep["features"], manifest)
+        return cls(booster, prep["winsorizer"], prep["features"], manifest, prep.get("calibrator"))
 
     @property
     def version(self) -> str:
@@ -60,11 +62,16 @@ class ModelBundle:
         return xgb.DMatrix(X, feature_names=self.features)
 
     def predict(self, rows: pd.DataFrame) -> np.ndarray:
-        """Distress probability for each row."""
-        return self.booster.predict(self._matrix(rows))
+        """Calibrated distress probability for each row."""
+        p = self.booster.predict(self._matrix(rows))
+        return self.calibrator.transform(p) if self.calibrator is not None else p
 
     def explain(self, rows: pd.DataFrame, top_n: int = 3) -> list[list[dict[str, float | str]]]:
-        """Top-`top_n` SHAP contributors per row (positive = pushes risk up)."""
+        """Top-`top_n` SHAP contributors per row (positive = pushes risk up).
+
+        Contributions are on the model's raw log-odds scale; calibration is a
+        monotone rescaling applied afterwards, so their ranking is unaffected.
+        """
         contribs = self.booster.predict(self._matrix(rows), pred_contribs=True)[:, :-1]
         out = []
         for row in contribs:

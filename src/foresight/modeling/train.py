@@ -7,7 +7,8 @@ Pipeline
 3. Baselines: persistence rule, signal-count rule, logistic regression.
 4. XGBoost default model, then Optuna TPE search on validation ROC-AUC with
    early stopping deciding the number of trees.
-5. Decision threshold chosen on validation (max F1).
+5. Platt calibration and the decision threshold (max F1), both fitted on
+   validation predictions of the train-only tuned model.
 6. Final model refit on train + validation with the tuned parameters.
 7. Test (and optional later holdout) evaluation, slice metrics, SHAP.
 8. Everything logged to MLflow; model + manifest written to ``artifacts/model``.
@@ -36,6 +37,7 @@ from foresight.modeling.baselines import (
     persistence_scores,
     signal_count_scores,
 )
+from foresight.modeling.calibration import PlattCalibrator, reliability_table
 from foresight.modeling.metrics import best_f1_threshold, evaluate, slice_metrics
 from foresight.modeling.preprocess import Winsorizer
 from foresight.modeling.splits import SplitConfig, Splits, make_splits
@@ -280,12 +282,20 @@ def train_model(
         mlflow.log_params({f"best_{k}": v for k, v in best_params.items()})
         mlflow.log_metric("best_val_roc_auc", study.best_value)
 
-        # validation-fitted model -> threshold and honest val metrics
+        # validation-fitted model -> calibration, threshold and honest val metrics
         tuned = _fit_booster(
             _xgb_params(best_params, spw, cfg.seed), dm["train"], dm["val"], cfg.max_trees, None
         )
-        tuned_val = tuned.predict(dm["val"], iteration_range=(0, best_iter + 1))
+        tuned_val_raw = tuned.predict(dm["val"], iteration_range=(0, best_iter + 1))
+        calibrator = PlattCalibrator().fit(tuned_val_raw, y["val"])
+        tuned_val = calibrator.transform(tuned_val_raw)
         threshold = best_f1_threshold(y["val"], tuned_val)
+        logger.info(
+            "Platt calibration: slope %.3f, intercept %.3f; threshold %.3f",
+            calibrator.slope,
+            calibrator.intercept,
+            threshold,
+        )
         metrics["xgb_tuned_val"] = evaluate(
             y["val"], tuned_val, splits.val["distress_now"], threshold, cfg.top_k
         )
@@ -303,13 +313,20 @@ def train_model(
         )
 
         scored = {}
+        reliability = []
         for split_name in [k for k in ("test", "holdout") if k in dm]:
             df = getattr(splits, split_name)
-            p = final.predict(dm[split_name])
-            metrics[f"xgb_final_{split_name}"] = evaluate(
-                y[split_name], p, df["distress_now"], threshold, cfg.top_k
-            )
+            p_raw = final.predict(dm[split_name])
+            p = calibrator.transform(p_raw)
+            m = evaluate(y[split_name], p, df["distress_now"], threshold, cfg.top_k)
+            raw = evaluate(y[split_name], p_raw, k=cfg.top_k)
+            m["brier_uncalibrated"], m["ece_uncalibrated"] = raw["brier"], raw["ece"]
+            metrics[f"xgb_final_{split_name}"] = m
             scored[split_name] = _add_slice_cols(df).assign(score=p)
+            for kind, scores in (("uncalibrated", p_raw), ("calibrated", p)):
+                reliability.append(
+                    reliability_table(y[split_name], scores).assign(split=split_name, kind=kind)
+                )
 
         for name, m in metrics.items():
             mlflow.log_metrics({f"{name}_{k}": v for k, v in m.items() if np.isfinite(v)})
@@ -320,11 +337,15 @@ def train_model(
         shap_df.to_csv(out_dir / "shap_importance.csv", index=False)
         slices = slice_metrics(scored["test"], "score", SLICE_COLUMNS, k=cfg.top_k)
         slices.to_csv(out_dir / "slice_metrics.csv", index=False)
+        pd.concat(reliability).to_csv(out_dir / "calibration.csv", index=False)
 
         # ---- package -----------------------------------------------------
         passed = metrics["xgb_final_test"]["roc_auc"] >= cfg.min_roc_auc
         final.save_model(out_dir / "model.json")
-        joblib.dump({"winsorizer": winsor, "features": names}, out_dir / "preprocessor.joblib")
+        joblib.dump(
+            {"winsorizer": winsor, "features": names, "calibrator": calibrator},
+            out_dir / "preprocessor.joblib",
+        )
         manifest = {
             "model_name": MODEL_NAME,
             "version": datetime.now(UTC).strftime("%Y%m%d%H%M%S"),
@@ -332,6 +353,11 @@ def train_model(
             "mlflow_run_id": run.info.run_id,
             "horizon_quarters": split_cfg.horizon,
             "threshold": threshold,
+            "calibration": {
+                "method": "platt",
+                "slope": calibrator.slope,
+                "intercept": calibrator.intercept,
+            },
             "n_trees": n_rounds,
             "best_params": best_params,
             "scale_pos_weight": spw,

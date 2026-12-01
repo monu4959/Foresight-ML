@@ -77,6 +77,8 @@ stages:
           cache: false
       - artifacts/model/slice_metrics.csv:
           cache: false
+      - artifacts/model/calibration.csv:
+          cache: false
     metrics:
       - artifacts/model/metrics.json:
           cache: false

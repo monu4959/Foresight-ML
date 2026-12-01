@@ -48,5 +48,19 @@ def test_train_model_end_to_end(tmp_path):
     res = train_model(df, split, cfg, tmp_path / "model", mlflow_uri=f"sqlite:///{tmp_path}/m.db")
     assert res.metrics["xgb_final_test"]["roc_auc"] > 0.9
     assert {"persistence_test", "logistic_test", "xgb_tuned_val"} <= set(res.metrics)
-    for f in ("model.json", "preprocessor.joblib", "manifest.json", "metrics.json"):
+    for f in (
+        "model.json",
+        "preprocessor.joblib",
+        "manifest.json",
+        "metrics.json",
+        "calibration.csv",
+    ):
         assert (tmp_path / "model" / f).exists()
+    test = res.metrics["xgb_final_test"]
+    assert {"ece", "ece_uncalibrated", "brier_uncalibrated"} <= set(test)
+
+    from foresight.serving.model import ModelBundle
+
+    bundle = ModelBundle.load(tmp_path / "model")
+    assert bundle.calibrator is not None
+    assert bundle.manifest["calibration"]["method"] == "platt"

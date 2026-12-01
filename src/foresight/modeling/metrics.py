@@ -1,7 +1,8 @@
 """Evaluation metrics for a rare-event ranking problem.
 
 ROC-AUC measures ranking; Recall/Precision@k reflect the real use case (an
-analyst reviews the top k% riskiest companies); Brier score checks calibration.
+analyst reviews the top k% riskiest companies); Brier score and expected
+calibration error (ECE) check whether the probabilities can be taken literally.
 ``onset`` metrics restrict evaluation to companies *not* currently in distress,
 i.e. whether the model can flag new trouble rather than persistence.
 """
@@ -17,6 +18,8 @@ from sklearn.metrics import (
     precision_recall_curve,
     roc_auc_score,
 )
+
+from foresight.modeling.calibration import expected_calibration_error
 
 
 def _safe_auc(y: np.ndarray, p: np.ndarray) -> float:
@@ -57,6 +60,7 @@ def evaluate(
         f"precision_at_{int(k * 100)}pct": prec_k,
         f"recall_at_{int(k * 100)}pct": rec_k,
         "brier": float(brier_score_loss(y, np.clip(p, 0, 1))),
+        "ece": expected_calibration_error(y, np.clip(p, 0, 1)),
         "positive_rate": float(y.mean()),
         "n": int(len(y)),
     }
