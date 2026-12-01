@@ -32,8 +32,14 @@ def latest_rows(
     return latest
 
 
+CREDIT_COLUMN = "bankruptcy_probability_1y"
+
+
 def score_history(
-    bundle: ModelBundle, features: pd.DataFrame, min_total_assets: float = 0.0
+    bundle: ModelBundle,
+    features: pd.DataFrame,
+    min_total_assets: float = 0.0,
+    credit_bundle: ModelBundle | None = None,
 ) -> pd.DataFrame:
     """Score every reported company-quarter (for trend charts)."""
     rows = features[features["is_reported"].astype(bool)]
@@ -41,6 +47,8 @@ def score_history(
         rows = rows[rows["total_assets"].ge(min_total_assets)]
     out = rows[["cik", "quarter"]].copy()
     out["distress_probability"] = bundle.predict(rows)
+    if credit_bundle is not None:
+        out[CREDIT_COLUMN] = credit_bundle.predict(rows)
     return out
 
 
@@ -49,14 +57,22 @@ def run_batch_scoring(
     features: pd.DataFrame,
     out_dir: Path,
     min_total_assets: float = 0.0,
+    credit_bundle: ModelBundle | None = None,
 ) -> Path:
-    """Write latest scores, full score history and a scoring manifest."""
+    """Write latest scores, full score history and a scoring manifest.
+
+    With a `credit_bundle` (the bankruptcy model) each row also gets a
+    one-year bankruptcy probability next to the accounting-distress score.
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
-    latest = score_frame(bundle, latest_rows(features, min_total_assets))
+    rows = latest_rows(features, min_total_assets)
+    latest = score_frame(bundle, rows)
+    if credit_bundle is not None:
+        latest[CREDIT_COLUMN] = credit_bundle.predict(rows)
     latest = latest.assign(quarter=latest["quarter"].astype(str))
     latest.to_parquet(out_dir / "latest_scores.parquet", index=False)
 
-    history = score_history(bundle, features, min_total_assets)
+    history = score_history(bundle, features, min_total_assets, credit_bundle)
     history.assign(quarter=history["quarter"].astype(str)).to_parquet(
         out_dir / "score_history.parquet", index=False
     )
@@ -68,6 +84,7 @@ def run_batch_scoring(
         "n_high_risk": int((latest["risk_level"] == "high").sum()),
         "latest_quarter": latest["quarter"].max() if len(latest) else None,
         "threshold": bundle.threshold,
+        "credit_model_version": credit_bundle.version if credit_bundle is not None else None,
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
     logger.info("Scored %d companies (%d high risk)", len(latest), manifest["n_high_risk"])

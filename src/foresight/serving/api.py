@@ -56,6 +56,8 @@ class PredictResponse(BaseModel):
     horizon_quarters: int
     top_features: list[Contributor]
     model_version: str
+    bankruptcy_probability_1y: float | None = None
+    bankruptcy_model_version: str | None = None
 
 
 class Alert(BaseModel):
@@ -68,6 +70,7 @@ class Alert(BaseModel):
     quarter: str
     distress_probability: float
     risk_level: str
+    bankruptcy_probability_1y: float | None = None
 
 
 # ---------------------------------------------------------------- state
@@ -76,6 +79,7 @@ class ServiceState:
     """Objects loaded once at startup."""
 
     bundle: ModelBundle | None = None
+    credit_bundle: ModelBundle | None = None  # optional bankruptcy model
     features: pd.DataFrame | None = None
     scores: pd.DataFrame | None = None
     drift: dict[str, Any] | None = None
@@ -87,7 +91,11 @@ state = ServiceState()
 
 
 def load_state(
-    model_dir: Path, features_path: Path, scores_dir: Path, drift_path: Path | None = None
+    model_dir: Path,
+    features_path: Path,
+    scores_dir: Path,
+    drift_path: Path | None = None,
+    credit_model_dir: Path | None = None,
 ) -> ServiceState:
     """Load model, features and scores; record (not raise) what is missing."""
     s = ServiceState(loaded=True)
@@ -95,6 +103,11 @@ def load_state(
         s.bundle = ModelBundle.load(model_dir)
     except Exception as exc:  # noqa: BLE001
         s.errors.append(f"model: {exc}")
+    if credit_model_dir is not None and (credit_model_dir / "model.json").exists():
+        try:
+            s.credit_bundle = ModelBundle.load(credit_model_dir)
+        except Exception as exc:  # noqa: BLE001
+            s.errors.append(f"credit model: {exc}")
     try:
         f = load_panel(features_path)
         s.features = f[f["is_reported"].astype(bool)]
@@ -119,6 +132,7 @@ async def lifespan(app: FastAPI):  # noqa: ANN201
             cfg.processed_dir / "features.parquet",
             cfg.artifacts_dir / "scores",
             cfg.artifacts_dir / "monitoring" / "drift_report.json",
+            cfg.artifacts_dir / "model_credit",
         )
         for err in state.errors:
             logger.error("Startup: %s", err)
@@ -157,6 +171,10 @@ def _str_or_none(v: Any) -> str | None:
     return None if v is None or (isinstance(v, float) and pd.isna(v)) or pd.isna(v) else str(v)
 
 
+def _float_or_none(v: Any) -> float | None:
+    return None if v is None or pd.isna(v) else round(float(v), 6)
+
+
 # ---------------------------------------------------------------- routes
 @app.get("/health")
 def health() -> dict[str, Any]:
@@ -164,6 +182,7 @@ def health() -> dict[str, Any]:
     return {
         "status": "ok" if not state.errors else "degraded",
         "model_loaded": state.bundle is not None,
+        "credit_model_loaded": state.credit_bundle is not None,
         "features_loaded": state.features is not None,
         "scores_loaded": state.scores is not None,
         "errors": state.errors,
@@ -204,6 +223,8 @@ def predict(req: PredictRequest) -> PredictResponse:
     row = rows.tail(1)
     p = float(b.predict(row)[0])
     r = row.iloc[0]
+    cb = state.credit_bundle
+    p_bk = round(float(cb.predict(row)[0]), 6) if cb is not None else None
     return PredictResponse(
         cik=r["cik"],
         company_name=_str_or_none(r.get("company_name")),
@@ -214,6 +235,8 @@ def predict(req: PredictRequest) -> PredictResponse:
         horizon_quarters=int(b.manifest["horizon_quarters"]),
         top_features=[Contributor(**c) for c in b.explain(row, 3)[0]],  # type: ignore[arg-type]
         model_version=b.version,
+        bankruptcy_probability_1y=p_bk,
+        bankruptcy_model_version=cb.version if cb is not None else None,
     )
 
 
@@ -240,6 +263,7 @@ def alerts(
             quarter=str(r.quarter),
             distress_probability=round(float(r.distress_probability), 6),
             risk_level=r.risk_level,
+            bankruptcy_probability_1y=_float_or_none(getattr(r, "bankruptcy_probability_1y", None)),
         )
         for r in s.itertuples()
     ]

@@ -49,7 +49,10 @@ def page_watchlist(d: DashboardData) -> None:
         column_config={
             "distress_probability": st.column_config.ProgressColumn(
                 "P(distress in 2q)", min_value=0.0, max_value=1.0, format="%.3f"
-            )
+            ),
+            "bankruptcy_probability_1y": st.column_config.NumberColumn(
+                "P(bankruptcy in 1y)", format="%.3f"
+            ),
         },
     )
     st.download_button("Download CSV", wl.to_csv(index=False), "watchlist.csv", "text/csv")
@@ -65,11 +68,14 @@ def page_company(d: DashboardData) -> None:
     choice = st.selectbox("Company", latest["label"].tolist())
     row = latest[latest["label"] == choice].iloc[0]
 
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("P(distress in 2 quarters)", f"{row['distress_probability']:.1%}")
-    c2.metric("Risk level", str(row["risk_level"]).title())
-    c3.metric("Sector", str(row.get("sector") or "—"))
-    c4.metric("As of", str(row["quarter"]))
+    has_bk = pd.notna(row.get("bankruptcy_probability_1y"))
+    cols = st.columns(5 if has_bk else 4)
+    cols[0].metric("P(distress in 2 quarters)", f"{row['distress_probability']:.1%}")
+    if has_bk:
+        cols[-4].metric("P(bankruptcy in 1 year)", f"{row['bankruptcy_probability_1y']:.1%}")
+    cols[-3].metric("Risk level", str(row["risk_level"]).title())
+    cols[-2].metric("Sector", str(row.get("sector") or "—"))
+    cols[-1].metric("As of", str(row["quarter"]))
 
     left, right = st.columns(2)
     if d.history is not None:

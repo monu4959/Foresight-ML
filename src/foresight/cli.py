@@ -206,8 +206,12 @@ def _score() -> None:
 
     s = get_settings()
     bundle = ModelBundle.load(s.artifacts_dir / "model")
+    credit_dir = s.artifacts_dir / "model_credit"
+    credit = ModelBundle.load(credit_dir) if (credit_dir / "model.json").exists() else None
     feats = load_panel(s.processed_dir / "features.parquet")
-    out = run_batch_scoring(bundle, feats, s.artifacts_dir / "scores", s.min_total_assets)
+    out = run_batch_scoring(
+        bundle, feats, s.artifacts_dir / "scores", s.min_total_assets, credit_bundle=credit
+    )
     logging.info("Batch scores written to %s", out)
 
 

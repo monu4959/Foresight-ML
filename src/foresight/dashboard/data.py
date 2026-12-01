@@ -78,6 +78,7 @@ def watchlist(
             "size_bucket",
             "quarter",
             "distress_probability",
+            "bankruptcy_probability_1y",
             "risk_level",
             "cik",
         )

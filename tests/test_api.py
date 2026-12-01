@@ -158,3 +158,34 @@ def test_latest_rows_drops_stale_and_shrunk_companies():
     )
     out = latest_rows(df, min_total_assets=1e9)
     assert out["cik"].tolist() == ["active"]
+
+
+def test_optional_bankruptcy_model(artifacts, tmp_path):
+    # reuse the toy model as a stand-in bankruptcy model
+    credit_dir = artifacts / "model"
+    run_batch_scoring(
+        ModelBundle.load(artifacts / "model"),
+        pd.read_parquet(artifacts / "features.parquet").assign(
+            quarter=lambda d: pd.PeriodIndex(d["quarter"], freq="Q")
+        ),
+        tmp_path / "scores",
+        credit_bundle=ModelBundle.load(credit_dir),
+    )
+    api.state = api.load_state(
+        artifacts / "model",
+        artifacts / "features.parquet",
+        tmp_path / "scores",
+        credit_model_dir=credit_dir,
+    )
+    with TestClient(api.app) as c:
+        assert c.get("/health").json()["credit_model_loaded"]
+        body = c.post("/predict", json={"ticker": "BBB"}).json()
+        assert body["bankruptcy_probability_1y"] == pytest.approx(body["distress_probability"])
+        alerts = c.get("/alerts").json()
+        assert alerts[0]["bankruptcy_probability_1y"] is not None
+    api.state = api.ServiceState()
+
+
+def test_predict_without_bankruptcy_model_returns_null(client):
+    body = client.post("/predict", json={"ticker": "AAA"}).json()
+    assert body["bankruptcy_probability_1y"] is None
