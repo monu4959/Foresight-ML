@@ -187,3 +187,30 @@ def test_validation_rejects_nonpositive_assets():
     df.loc[0, "total_assets"] = 0
     with pytest.raises(PanelValidationError, match="assets"):
         validate_panel(df)
+
+
+def test_harmonise_interest_expense_from_newer_tags():
+    def wide(tags_values):
+        tags, values = zip(*tags_values, strict=True)
+        n = len(tags)
+        return pivot_wide(
+            pd.DataFrame(
+                {
+                    "cik": [CIK] * n,
+                    "quarter_start": [pd.Timestamp("2025-01-01")] * n,
+                    "tag": list(tags),
+                    "end": [pd.Timestamp("2025-03-31")] * n,
+                    "value": list(values),
+                    "filed": [pd.Timestamp("2025-05-01")] * n,
+                    "derived": [0] * n,
+                }
+            )
+        )
+
+    split = wide([("InterestExpenseNonoperating", 7.0), ("InterestExpenseOperating", 3.0),
+                  ("NetIncomeLoss", 1.0)])  # fmt: skip
+    assert harmonise(split).iloc[0]["interest_expense"] == 10
+    debt_only = wide([("InterestExpenseDebt", 4.0), ("NetIncomeLoss", 1.0)])
+    assert harmonise(debt_only).iloc[0]["interest_expense"] == 4
+    legacy = wide([("InterestExpense", 5.0), ("InterestExpenseDebt", 4.0), ("NetIncomeLoss", 1.0)])
+    assert harmonise(legacy).iloc[0]["interest_expense"] == 5

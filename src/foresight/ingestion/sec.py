@@ -63,6 +63,10 @@ TAGS: tuple[str, ...] = (
     "GrossProfit",
     "OperatingIncomeLoss",
     "InterestExpense",
+    # newer taxonomies split interest expense; filers migrated from 2023 onward
+    "InterestExpenseNonoperating",
+    "InterestExpenseOperating",
+    "InterestExpenseDebt",
     "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
     "IncomeTaxExpenseBenefit",
     "NetIncomeLoss",

@@ -65,6 +65,9 @@ TAG_COLUMNS: dict[str, str] = {
     "GrossProfit": "gross_profit",
     "OperatingIncomeLoss": "operating_income",
     "InterestExpense": "interest_expense",
+    "InterestExpenseNonoperating": "interest_expense_nonoperating_tag",
+    "InterestExpenseOperating": "interest_expense_operating_tag",
+    "InterestExpenseDebt": "interest_expense_debt_tag",
     "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest": (
         "pretax_income"
     ),
@@ -243,6 +246,16 @@ def harmonise(df: pd.DataFrame) -> pd.DataFrame:
     df["long_term_debt"] = df["long_term_debt_total"].fillna(debt_parts)
     df["net_income"] = df["net_income"].fillna(df["profit_loss"])
 
+    # Filers moved from `InterestExpense` to split tags in newer US-GAAP taxonomies
+    # (found by the drift monitor). Total = operating + non-operating parts, else
+    # interest on debt.
+    split_parts = df[["interest_expense_nonoperating_tag", "interest_expense_operating_tag"]].sum(
+        axis=1, min_count=1
+    )
+    df["interest_expense"] = (
+        df["interest_expense"].fillna(split_parts).fillna(df["interest_expense_debt_tag"])
+    )
+
     # Many filers never tag total Liabilities; recover it from the balance sheet.
     df["total_liabilities"] = (
         df["total_liabilities"]
@@ -261,6 +274,9 @@ def harmonise(df: pd.DataFrame) -> pd.DataFrame:
             "long_term_debt_noncurrent",
             "long_term_debt_current",
             "profit_loss",
+            "interest_expense_nonoperating_tag",
+            "interest_expense_operating_tag",
+            "interest_expense_debt_tag",
         ]
     )
 
