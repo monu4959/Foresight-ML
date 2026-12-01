@@ -42,6 +42,15 @@ class Settings(BaseSettings):
     min_total_assets: float = Field(
         default=1e9, ge=0, description="Modelling universe: total assets at quarter t (USD)."
     )
+    credit_horizon: int = Field(
+        default=4, ge=1, le=8, description="Quarters ahead for the bankruptcy label."
+    )
+    credit_cooldown: int = Field(
+        default=8, ge=1, description="Quarters without a filing before a new bankruptcy episode."
+    )
+    credit_min_total_assets: float = Field(
+        default=2.5e8, ge=0, description="Universe for the bankruptcy model (more events)."
+    )
     train_years: YearRange = (2010, 2019)
     val_years: YearRange = (2020, 2021)
     test_years: YearRange = (2022, 2023)

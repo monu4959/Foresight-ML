@@ -21,6 +21,17 @@ stages:
       - data/interim/sec_facts_long.parquet
       - data/raw/sec/company_tickers.parquet
 
+  ingest_events:
+    cmd: python -m foresight.cli ingest events
+    deps:
+      - src/foresight/ingestion/events.py
+      - data/interim/sec_facts_long.parquet
+    outs:
+      - data/raw/sec/submissions.zip:
+          cache: false # 1.6 GB public download; not cached by DVC
+          persist: true
+      - data/interim/sec_events.parquet
+
   panel:
     cmd: python -m foresight.cli panel
     deps:
@@ -38,6 +49,7 @@ stages:
     deps:
       - src/foresight/labeling
       - data/processed/panel.parquet
+      - data/interim/sec_events.parquet
     outs:
       - data/processed/labeled_panel.parquet
     metrics:
@@ -81,6 +93,26 @@ stages:
           cache: false
     metrics:
       - artifacts/model/metrics.json:
+          cache: false
+
+  train_credit:
+    cmd: python -m foresight.cli train --target credit --trials 25
+    deps:
+      - src/foresight/modeling
+      - data/processed/features.parquet
+    outs:
+      - artifacts/model_credit/model.json
+      - artifacts/model_credit/preprocessor.joblib
+      - artifacts/model_credit/manifest.json:
+          cache: false
+      - artifacts/model_credit/shap_importance.csv:
+          cache: false
+      - artifacts/model_credit/slice_metrics.csv:
+          cache: false
+      - artifacts/model_credit/calibration.csv:
+          cache: false
+    metrics:
+      - artifacts/model_credit/metrics.json:
           cache: false
 
   score:

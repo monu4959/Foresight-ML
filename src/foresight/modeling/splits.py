@@ -7,7 +7,9 @@ quarters strictly after everything it was trained on.
 **Embargo.** A label at quarter ``t`` looks ``horizon`` quarters ahead. The last
 ``horizon`` quarters before a split boundary therefore carry labels from inside
 the next split; those rows are dropped from the earlier split so no outcome is
-seen during training that is also scored in evaluation.
+seen during training that is also scored in evaluation. The test set is *not*
+embargoed against the later holdout: both are evaluation-only, so no outcome
+in either is ever trained on.
 """
 
 from __future__ import annotations
@@ -81,6 +83,6 @@ def make_splits(df: pd.DataFrame, cfg: SplitConfig) -> Splits:
     test = rows[_in_years(q, cfg.test_years)]
     holdout = None
     if cfg.holdout_from is not None:
-        test = _embargo(test, cfg.holdout_from, cfg.horizon)
+        test = test[test["quarter"].dt.year < cfg.holdout_from]
         holdout = rows[q.dt.year >= cfg.holdout_from]
     return Splits(train=train, val=val, test=test, holdout=holdout)

@@ -49,7 +49,7 @@ services:
     volumes:
       - ./data:/app/data
       - ./artifacts:/app/artifacts
-    command: ["sh", "-c", "foresight ingest all && foresight panel && foresight label && foresight profiles && foresight features && foresight train && foresight score && foresight drift"]
+    command: ["sh", "-c", "foresight ingest all && foresight panel && foresight label && foresight profiles && foresight features && foresight train && foresight train --target credit && foresight score && foresight drift"]
 
   airflow:
     profiles: ["airflow"]

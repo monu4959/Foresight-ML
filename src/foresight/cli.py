@@ -27,6 +27,19 @@ def _ingest_sec(force: bool) -> None:
     logging.info("Saved %d tickers to %s", len(tickers), out)
 
 
+def _ingest_events(force: bool) -> None:
+    import pyarrow.parquet as pq
+
+    from foresight.ingestion.events import download_submissions, submissions_zip_to_events
+    from foresight.ingestion.http import RateLimitedSession
+
+    s = get_settings()
+    zip_path = download_submissions(RateLimitedSession(s.sec_user_agent), s.raw_dir, force=force)
+    facts = s.interim_dir / "sec_facts_long.parquet"
+    ciks = pq.read_table(facts, columns=["cik"]).column("cik").unique().to_pylist()
+    submissions_zip_to_events(zip_path, s.interim_dir / "sec_events.parquet", ciks)
+
+
 def _ingest_fred() -> None:
     from foresight.ingestion.fred import fetch_macro_panel, save_macro_panel
     from foresight.ingestion.http import RateLimitedSession
@@ -70,6 +83,9 @@ def _build_panel() -> None:
 def _label() -> None:
     import json
 
+    import pandas as pd
+
+    from foresight.labeling.credit import add_credit_label, credit_label_summary
     from foresight.labeling.distress import add_distress_label, label_summary
     from foresight.panel.build import load_panel, save_panel
 
@@ -78,8 +94,15 @@ def _label() -> None:
     labeled = add_distress_label(
         panel, horizon=s.prediction_horizon, min_signals=s.distress_min_signals
     )
+    labeled = add_credit_label(
+        labeled,
+        pd.read_parquet(s.interim_dir / "sec_events.parquet"),
+        horizon=s.credit_horizon,
+        cooldown=s.credit_cooldown,
+    )
     out = save_panel(labeled, s.processed_dir / "labeled_panel.parquet")
     summary = label_summary(labeled, s.min_total_assets)
+    summary |= credit_label_summary(labeled, s.credit_min_total_assets)
     report = s.artifacts_dir / "reports" / "label_summary.json"
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(json.dumps(summary, indent=2))
@@ -134,7 +157,7 @@ def _features() -> None:
     logging.info("Bias report: %s", report)
 
 
-def _train(n_trials: int) -> None:
+def _train(n_trials: int, target: str) -> None:
     from foresight.modeling.splits import SplitConfig
     from foresight.modeling.train import (
         TrainConfig,
@@ -145,23 +168,29 @@ def _train(n_trials: int) -> None:
     from foresight.panel.build import load_panel
 
     s = get_settings()
-    feats = shrink_for_training(
-        load_panel(s.processed_dir / "features.parquet"), s.min_total_assets
-    )
+    feats = load_panel(s.processed_dir / "features.parquet")
+    if target == "credit":
+        # the training pipeline always fits `distress_label`; point it at the bankruptcy label
+        feats["distress_label"] = feats["credit_label"]
+        universe, horizon, out_dir = s.credit_min_total_assets, s.credit_horizon, "model_credit"
+    else:
+        universe, horizon, out_dir = s.min_total_assets, s.prediction_horizon, "model"
+    feats = shrink_for_training(feats, universe)
     split_cfg = SplitConfig(
         train_years=s.train_years,
         val_years=s.val_years,
         test_years=s.test_years,
-        horizon=s.prediction_horizon,
+        horizon=horizon,
         holdout_from=s.test_years[1] + 1,
-        min_total_assets=s.min_total_assets,
+        min_total_assets=universe,
     )
     result = train_model(
         feats,
         split_cfg,
-        TrainConfig(n_trials=n_trials, seed=s.random_seed),
-        out_dir=s.artifacts_dir / "model",
+        TrainConfig(n_trials=n_trials, seed=s.random_seed, target=target),
+        out_dir=s.artifacts_dir / out_dir,
         mlflow_uri=f"sqlite:///{(s.artifacts_dir / 'mlflow.db').as_posix()}",
+        experiment=f"foresight-{target}",
     )
     print("\nTest-set comparison:\n" + metrics_table(result.metrics, "test").to_string())
     if "xgb_final_holdout" in result.metrics:
@@ -224,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     ingest = sub.add_parser("ingest", help="Download raw data")
-    ingest.add_argument("source", choices=["sec", "fred", "all"])
+    ingest.add_argument("source", choices=["sec", "events", "fred", "all"])
     ingest.add_argument("--force", action="store_true", help="Re-download even if cached")
 
     sub.add_parser("panel", help="Build and validate the company-quarter panel")
@@ -233,6 +262,12 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("features", help="Engineer model features")
     train = sub.add_parser("train", help="Tune, train, evaluate and package the model")
     train.add_argument("--trials", type=int, default=25)
+    train.add_argument(
+        "--target",
+        choices=["distress", "credit"],
+        default="distress",
+        help="distress: accounting label (2q ahead); credit: bankruptcy filing (4q ahead)",
+    )
     sub.add_parser("score", help="Batch-score every company's latest quarter")
     sub.add_parser("drift", help="Data/prediction drift check and retrain flag")
     serve = sub.add_parser("serve", help="Run the FastAPI inference service")
@@ -249,6 +284,8 @@ def main(argv: list[str] | None = None) -> int:
             _ingest_fred()
         if args.source in ("sec", "all"):
             _ingest_sec(args.force)
+        if args.source in ("events", "all"):
+            _ingest_events(args.force)
     elif args.command == "panel":
         _build_panel()
     elif args.command == "label":
@@ -258,7 +295,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "features":
         _features()
     elif args.command == "train":
-        _train(args.trials)
+        _train(args.trials, args.target)
     elif args.command == "score":
         _score()
     elif args.command == "drift":

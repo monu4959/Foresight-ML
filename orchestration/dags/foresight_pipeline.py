@@ -58,6 +58,7 @@ with DAG(
 ) as refresh:
     ingest_fred = step("ingest_fred", "ingest fred")
     ingest_sec = step("ingest_sec", "ingest sec --force")
+    ingest_events = step("ingest_credit_events", "ingest events --force")
     panel = step("build_panel", "panel")
     label = step("label", "label")
     profiles = step("company_profiles", "profiles")
@@ -68,7 +69,9 @@ with DAG(
     trigger = TriggerDagRunOperator(task_id="trigger_retrain", trigger_dag_id="foresight_retrain")
     skip = EmptyOperator(task_id="no_retrain")
 
-    [ingest_fred, ingest_sec] >> panel >> label >> [profiles] >> features >> score >> drift
+    [ingest_fred, ingest_sec] >> panel
+    ingest_sec >> ingest_events
+    [panel, ingest_events] >> label >> profiles >> features >> score >> drift
     drift >> branch >> [trigger, skip]
 
 
@@ -83,6 +86,8 @@ with DAG(
     tags=["foresight", "training"],
 ) as retrain:
     train = step("train_with_quality_gate", "train --trials 25")
+    train_credit = step("train_bankruptcy_model", "train --target credit --trials 25")
     rescore = step("rescore", "score")
     recheck = step("drift_baseline", "drift")
     train >> rescore >> recheck
+    train >> train_credit

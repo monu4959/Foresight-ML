@@ -37,7 +37,8 @@ def test_holdout_split():
     cfg = SplitConfig((2017, 2018), (2019, 2019), (2020, 2021), holdout_from=2022)
     s = make_splits(quarterly_rows(), cfg)
     assert s.holdout is not None and s.holdout["quarter"].min() == pd.Period("2022Q1", "Q")
-    assert s.test["quarter"].max() == pd.Period("2021Q2", "Q")
+    # evaluation-only splits need no embargo between them
+    assert s.test["quarter"].max() == pd.Period("2021Q4", "Q")
 
 
 def test_universe_filter_is_point_in_time():

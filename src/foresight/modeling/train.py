@@ -59,6 +59,7 @@ class TrainConfig:
     top_k: float = 0.05
     use_class_weight: bool = True
     min_roc_auc: float = 0.80  # quality gate on test ROC-AUC
+    target: str = "distress"  # recorded in the manifest: "distress" or "credit"
     search_space: dict[str, Any] = field(default_factory=dict)
 
 
@@ -209,6 +210,7 @@ def train_model(
                 "n_features": len(names),
                 "scale_pos_weight": round(spw, 3),
                 "n_trials": cfg.n_trials,
+                "target": cfg.target,
                 "data_fingerprint": _data_fingerprint(features),
             }
         )
@@ -347,7 +349,8 @@ def train_model(
             out_dir / "preprocessor.joblib",
         )
         manifest = {
-            "model_name": MODEL_NAME,
+            "model_name": MODEL_NAME if cfg.target == "distress" else f"{MODEL_NAME}-{cfg.target}",
+            "target": cfg.target,
             "version": datetime.now(UTC).strftime("%Y%m%d%H%M%S"),
             "trained_at": datetime.now(UTC).isoformat(),
             "mlflow_run_id": run.info.run_id,
