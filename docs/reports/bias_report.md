@@ -1,26 +1,26 @@
 # Data bias & stability report
 
-Rows analysed: 142,116. Overall positive rate: 2.66%.
+Rows analysed: 142,116. Overall positive rate: 3.10%.
 
 ## Label base rate and missingness by slice
 
 | slice | value | rows | positive_rate | rate_ratio_vs_overall | missing_revenue | missing_operating_cash_flow | missing_interest_expense | missing_current_assets |
 |---|---|---|---|---|---|---|---|---|
-| sector | Agriculture | 311 | 0.0064 | 0.24 | 0.331 | 0.135 | 0.431 | 0.0 |
-| sector | Construction | 2067 | 0.0058 | 0.22 | 0.168 | 0.08 | 0.44 | 0.476 |
-| sector | Finance, Insurance & Real Estate | 48250 | 0.0109 | 0.41 | 0.455 | 0.107 | 0.236 | 0.924 |
-| sector | Manufacturing | 38048 | 0.0363 | 1.37 | 0.104 | 0.101 | 0.376 | 0.016 |
-| sector | Mining | 6483 | 0.0458 | 1.73 | 0.148 | 0.131 | 0.337 | 0.005 |
-| sector | Retail Trade | 7629 | 0.0231 | 0.87 | 0.091 | 0.134 | 0.486 | 0.008 |
-| sector | Services | 18609 | 0.0477 | 1.79 | 0.078 | 0.104 | 0.389 | 0.059 |
-| sector | Transportation & Utilities | 16036 | 0.0278 | 1.05 | 0.132 | 0.114 | 0.328 | 0.01 |
-| sector | Unknown | 1122 | 0.0009 | 0.03 | 0.936 | 0.016 | 0.502 | 0.973 |
-| sector | Wholesale Trade | 3561 | 0.0132 | 0.5 | 0.064 | 0.125 | 0.363 | 0.018 |
-| size_bucket | $1-5B | 75768 | 0.0386 | 1.45 | 0.25 | 0.115 | 0.334 | 0.32 |
-| size_bucket | $20B+ | 25162 | 0.0074 | 0.28 | 0.187 | 0.094 | 0.343 | 0.421 |
-| size_bucket | $5-20B | 41186 | 0.0161 | 0.61 | 0.224 | 0.104 | 0.318 | 0.336 |
-| era | 2010-2019 | 82740 | 0.0211 | 0.79 | 0.254 | 0.174 | 0.248 | 0.34 |
-| era | 2020+ | 59376 | 0.0342 | 1.29 | 0.199 | 0.015 | 0.445 | 0.346 |
+| sector | Agriculture | 311 | 0.0064 | 0.21 | 0.331 | 0.135 | 0.383 | 0.0 |
+| sector | Construction | 2067 | 0.0082 | 0.27 | 0.168 | 0.08 | 0.349 | 0.476 |
+| sector | Finance, Insurance & Real Estate | 48250 | 0.0126 | 0.41 | 0.455 | 0.107 | 0.112 | 0.924 |
+| sector | Manufacturing | 38048 | 0.0416 | 1.34 | 0.104 | 0.101 | 0.279 | 0.016 |
+| sector | Mining | 6483 | 0.0528 | 1.7 | 0.148 | 0.131 | 0.238 | 0.005 |
+| sector | Retail Trade | 7629 | 0.0248 | 0.8 | 0.091 | 0.134 | 0.396 | 0.008 |
+| sector | Services | 18609 | 0.0587 | 1.89 | 0.078 | 0.104 | 0.261 | 0.059 |
+| sector | Transportation & Utilities | 16036 | 0.0324 | 1.05 | 0.132 | 0.114 | 0.227 | 0.01 |
+| sector | Unknown | 1122 | 0.0009 | 0.03 | 0.936 | 0.016 | 0.217 | 0.973 |
+| sector | Wholesale Trade | 3561 | 0.0154 | 0.5 | 0.064 | 0.125 | 0.289 | 0.018 |
+| size_bucket | $1-5B | 75768 | 0.0443 | 1.43 | 0.25 | 0.115 | 0.234 | 0.32 |
+| size_bucket | $20B+ | 25162 | 0.0085 | 0.27 | 0.187 | 0.094 | 0.214 | 0.421 |
+| size_bucket | $5-20B | 41186 | 0.0204 | 0.66 | 0.224 | 0.104 | 0.196 | 0.336 |
+| era | 2010-2019 | 82740 | 0.0222 | 0.72 | 0.254 | 0.174 | 0.204 | 0.34 |
+| era | 2020+ | 59376 | 0.0433 | 1.4 | 0.199 | 0.015 | 0.24 | 0.346 |
 
 ## Feature drift: training period vs. later period (PSI)
 
