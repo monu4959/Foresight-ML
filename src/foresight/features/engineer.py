@@ -15,6 +15,8 @@ Feature groups
 * ``dynamics``   q/q and y/y changes, 4q/8q rolling mean & volatility
 * ``streaks``    consecutive loss / negative-cash-flow quarters, current signals
 * ``history``    reporting age and regularity
+* ``market``     public float (market value of equity) vs. book and debt,
+                 its change, share dilution, prior credit events
 * ``macro``      FRED levels, y/y changes and firm x macro interactions
 """
 
@@ -59,6 +61,10 @@ NON_FEATURES = frozenset(
         "size_bucket",
         "distress_label",
         "distress_now",
+        "credit_label",
+        "credit_in_episode",
+        "prev_public_float",
+        "shares_outstanding",
         "is_reported",
         "n_derived",
     }
@@ -201,6 +207,21 @@ def add_history(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def add_market(df: pd.DataFrame) -> pd.DataFrame:
+    """Market-value features from point-in-time cover-page public float."""
+    if "public_float" not in df:
+        return df
+    pf = df["public_float"]
+    df["log_public_float"] = np.log1p(pf.clip(lower=0))
+    df["float_to_assets"] = safe_div(pf, df["total_assets"])
+    df["float_to_liabilities"] = safe_div(pf, df["total_liabilities"])  # market Altman X4
+    df["float_to_book"] = safe_div(pf, df["total_equity"].where(df["total_equity"] > 0))
+    df["public_float_change"] = safe_div(pf - df["prev_public_float"], df["prev_public_float"])
+    prev_shares = _by_firm(df, df["shares_outstanding"]).shift(4)
+    df["shares_growth_yoy"] = safe_div(df["shares_outstanding"] - prev_shares, prev_shares)
+    return df
+
+
 def add_macro(df: pd.DataFrame) -> pd.DataFrame:
     """Macro levels are already joined; add y/y changes and interactions."""
     present = [c for c in MACRO_COLS if c in df.columns]
@@ -250,6 +271,7 @@ def engineer_features(labeled: pd.DataFrame) -> pd.DataFrame:
         add_dynamics,
         add_streaks,
         add_history,
+        add_market,
         add_macro,
         add_size_bucket,
     ):

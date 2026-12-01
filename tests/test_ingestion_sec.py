@@ -52,8 +52,13 @@ def payload():
 
 def test_parse_keeps_only_requested_tags_and_forms(payload):
     rows = parse_companyfacts(payload)
-    assert {r["tag"] for r in rows} == {"NetIncomeLoss", "Assets"}
-    assert len(rows) == 2
+    assert {r["tag"] for r in rows} == {
+        "NetIncomeLoss",
+        "Assets",
+        "EntityCommonStockSharesOutstanding",  # cover-page (dei) tag
+    }
+    assert len(rows) == 3
+    assert parse_companyfacts(payload, dei_tags=()) == [r for r in rows if r["unit"] != "shares"]
 
 
 def test_parse_normalises_fields(payload):
@@ -83,9 +88,9 @@ def test_zip_to_parquet_roundtrip(tmp_path, payload):
     out = tmp_path / "facts.parquet"
     stats = companyfacts_zip_to_parquet(zip_path, out, batch_rows=1)
 
-    assert stats == {"companies": 3, "companies_with_facts": 2, "rows": 4}
+    assert stats == {"companies": 3, "companies_with_facts": 2, "rows": 6}
     df = pd.read_parquet(out)
-    assert len(df) == 4
+    assert len(df) == 6
     assert set(df["cik"]) == {"0000320193", "0000000001"}
     assert df["value"].dtype == "float64"
     assert not out.with_suffix(".parquet.part").exists()

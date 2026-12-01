@@ -91,6 +91,14 @@ TAGS: tuple[str, ...] = (
     "CommonStockSharesAuthorized",
 )
 
+# Cover-page (dei) facts. EntityPublicFloat is the market value of shares held
+# by non-affiliates, reported on each 10-K as of the end of the second fiscal
+# quarter: a free, survivorship-bias-free market-value signal.
+DEI_TAGS: tuple[str, ...] = (
+    "EntityPublicFloat",
+    "EntityCommonStockSharesOutstanding",
+)
+
 FACTS_SCHEMA = pa.schema(
     [
         ("cik", pa.string()),
@@ -123,10 +131,11 @@ def parse_companyfacts(
     payload: dict[str, Any],
     tags: Iterable[str] = TAGS,
     forms: frozenset[str] = FORMS,
+    dei_tags: Iterable[str] = DEI_TAGS,
 ) -> list[dict[str, Any]]:
     """Flatten one companyfacts JSON document into long-format records.
 
-    Only US-GAAP facts for the requested `tags` reported on the requested
+    Only US-GAAP `tags` (and cover-page `dei_tags`) reported on the requested
     `forms` are kept. Every reported period is retained (including the prior-year
     comparatives inside each filing); de-duplication into one value per
     company-quarter happens later when the panel is built.
@@ -136,11 +145,12 @@ def parse_companyfacts(
         return []
     cik = str(cik_raw).zfill(10)
     entity_name = payload.get("entityName") or ""
-    us_gaap = payload.get("facts", {}).get("us-gaap", {})
+    facts = payload.get("facts", {})
+    wanted = [("us-gaap", t) for t in tags] + [("dei", t) for t in dei_tags]
 
     records: list[dict[str, Any]] = []
-    for tag in tags:
-        tag_data = us_gaap.get(tag)
+    for namespace, tag in wanted:
+        tag_data = facts.get(namespace, {}).get(tag)
         if not tag_data:
             continue
         for unit, entries in tag_data.get("units", {}).items():

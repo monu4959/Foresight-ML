@@ -214,3 +214,36 @@ def test_harmonise_interest_expense_from_newer_tags():
     assert harmonise(debt_only).iloc[0]["interest_expense"] == 4
     legacy = wide([("InterestExpense", 5.0), ("InterestExpenseDebt", 4.0), ("NetIncomeLoss", 1.0)])
     assert harmonise(legacy).iloc[0]["interest_expense"] == 5
+
+
+def test_public_float_is_keyed_by_filing_date_not_measurement_date(tmp_path):
+    from foresight.panel.market import attach_market_values, load_cover_page_facts
+
+    rows = year_of_facts(2019) + year_of_facts(2020)
+    # float measured at 2019-06-30 but only published with the 10-K in Feb 2020
+    cover_rows = [fact("EntityPublicFloat", 500, "2019-06-30", filed="2020-02-20")]
+    # two share classes on one cover page are summed
+    for v in (30, 10):
+        cover_rows.append(
+            fact("EntityCommonStockSharesOutstanding", v, "2020-02-10", filed="2020-02-20")
+        )
+    # next year's 10-K
+    cover_rows.append(fact("EntityPublicFloat", 250, "2020-06-30", filed="2021-02-20"))
+    for r in cover_rows:
+        r["accn"] = f"10k-{r['filed'].year}"
+    rows += cover_rows
+    path = write(tmp_path, rows)
+
+    cover = load_cover_page_facts(path)
+    grid = pd.DataFrame({"cik": CIK, "quarter": pd.period_range("2019Q1", "2022Q4", freq="Q")})
+    out = attach_market_values(grid, cover).set_index(grid["quarter"].astype(str))
+
+    assert out.loc["2019Q1":"2019Q4", "public_float"].isna().all()  # not yet published
+    assert out.loc["2020Q1", "public_float"] == 500
+    assert out.loc["2020Q1", "public_float_age_q"] == 3  # measured 2019Q2
+    assert out.loc["2020Q1", "shares_outstanding"] == 40
+    assert out.loc["2020Q4", "public_float"] == 500  # carried forward
+    assert out.loc["2021Q1", "public_float"] == 250
+    assert out.loc["2021Q1", "prev_public_float"] == 500
+    # more than MAX_STALENESS_Q quarters after the last filing -> dropped
+    assert np.isnan(out.loc["2022Q4", "public_float"])

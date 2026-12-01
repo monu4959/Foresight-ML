@@ -29,6 +29,8 @@ import duckdb
 import numpy as np
 import pandas as pd
 
+from foresight.panel.market import attach_market_values, load_cover_page_facts
+
 logger = logging.getLogger(__name__)
 
 # XBRL tag -> panel column
@@ -337,6 +339,7 @@ def build_panel(
     wide = wide[counts >= min_reported_quarters]
 
     panel = complete_grid(wide)
+    panel = attach_market_values(panel, load_cover_page_facts(facts_path))
 
     if macro_path is not None:
         macro = pd.read_parquet(macro_path)
