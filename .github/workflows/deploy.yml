@@ -1,0 +1,67 @@
+name: Deploy
+
+# After CI passes on main: build the image, push it to Artifact Registry and
+# roll it out to the Cloud Run services and the pipeline job. Authenticates with
+# Workload Identity Federation, so there is no service-account key anywhere.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  PROJECT_ID: foresight-ml
+  REGION: us-central1
+  IMAGE: us-central1-docker.pkg.dev/foresight-ml/foresight/foresight-ml
+  WIF_PROVIDER: projects/225189255429/locations/global/workloadIdentityPools/github/providers/github-actions
+  DEPLOYER: foresight-deployer@foresight-ml.iam.gserviceaccount.com
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOYER }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build and push
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+          docker build -f docker/Dockerfile -t "$IMAGE:$SHA" -t "$IMAGE:latest" .
+          docker push --all-tags "$IMAGE"
+          DIGEST=$(gcloud artifacts docker images describe "$IMAGE:$SHA" \
+            --format='value(image_summary.digest)')
+          echo "REF=$IMAGE@$DIGEST" >> "$GITHUB_ENV"
+
+      # services and job are created by Terraform; skip any that don't exist yet
+      - name: Roll out
+        run: |
+          for svc in foresight-api foresight-dashboard; do
+            if gcloud run services describe "$svc" --region "$REGION" >/dev/null 2>&1; then
+              gcloud run services update "$svc" --region "$REGION" --image "$REF" --quiet
+            else
+              echo "::notice::$svc not created yet; skipped"
+            fi
+          done
+          if gcloud run jobs describe foresight-pipeline --region "$REGION" >/dev/null 2>&1; then
+            gcloud run jobs update foresight-pipeline --region "$REGION" --image "$REF" --quiet
+          fi

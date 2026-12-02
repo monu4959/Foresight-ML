@@ -28,3 +28,9 @@ mlflow.db
 .idea/
 .DS_Store
 Thumbs.db
+
+# Terraform (the provider lock file is committed)
+infra/.terraform/
+infra/*.tfstate*
+infra/terraform.tfvars
+infra/*.tfplan
