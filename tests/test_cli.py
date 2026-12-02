@@ -93,3 +93,28 @@ def test_pipeline_scores_even_if_a_gate_fails(monkeypatch):
 def test_mlflow_uri_defaults_to_sqlite_in_artifacts(tmp_path):
     assert Settings(artifacts_dir=tmp_path).mlflow_uri.endswith("/mlflow.db")
     assert Settings(mlflow_tracking_uri="sqlite:////tmp/x.db").mlflow_uri == "sqlite:////tmp/x.db"
+
+
+@pytest.mark.parametrize("cached", [True, False])
+def test_fred_outage_falls_back_to_cache(tmp_path, monkeypatch, cached):
+    import requests
+
+    import foresight.ingestion.fred as fred_mod
+
+    cfg = Settings(data_dir=tmp_path)
+    monkeypatch.setattr(cli, "get_settings", lambda: cfg)
+    path = cfg.raw_dir / "fred" / "macro_quarterly.parquet"
+    if cached:
+        path.parent.mkdir(parents=True)
+        pd.DataFrame({"x": [1.0]}).to_parquet(path)
+
+    def unreachable(session):
+        raise requests.ReadTimeout("stalled")
+
+    monkeypatch.setattr(fred_mod, "fetch_macro_panel", unreachable)
+    if cached:
+        cli._ingest_fred()
+        assert pd.read_parquet(path)["x"].tolist() == [1.0]
+    else:
+        with pytest.raises(requests.ReadTimeout):
+            cli._ingest_fred()

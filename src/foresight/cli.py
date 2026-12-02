@@ -43,13 +43,28 @@ def _ingest_events(force: bool) -> None:
 
 
 def _ingest_fred() -> None:
+    import requests
+
     from foresight.ingestion.fred import fetch_macro_panel, save_macro_panel
     from foresight.ingestion.http import RateLimitedSession
 
     s = get_settings()
+    cached = s.raw_dir / "fred" / "macro_quarterly.parquet"
     # FRED's CDN stalls on some non-browser User-Agent strings; this form is accepted.
-    session = RateLimitedSession("Mozilla/5.0 (compatible; Foresight-ML/0.1)", max_per_second=2)
-    df = fetch_macro_panel(session)
+    # It also stalls requests from some cloud IP ranges, so with a cached panel we
+    # retry less and fall back to it: macro series move slowly and are context only.
+    session = RateLimitedSession(
+        "Mozilla/5.0 (compatible; Foresight-ML/0.1)",
+        max_per_second=2,
+        total_retries=1 if cached.exists() else 5,
+    )
+    try:
+        df = fetch_macro_panel(session)
+    except requests.RequestException as exc:
+        if not cached.exists():
+            raise
+        logging.warning("FRED unreachable (%s); keeping cached %s", type(exc).__name__, cached)
+        return
     out = save_macro_panel(df, s.raw_dir)
     logging.info("Saved %d quarters x %d series to %s", len(df), df.shape[1], out)
 
