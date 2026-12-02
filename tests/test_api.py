@@ -144,6 +144,30 @@ def test_batch_scores_written(artifacts):
     assert manifest["n_high_risk"] == 1
 
 
+def test_serving_snapshot_keeps_recent_reported_quarters(artifacts):
+    from foresight.panel.build import load_panel
+    from foresight.serving.scoring import SERVING_SNAPSHOT, serving_snapshot
+
+    snap = load_panel(artifacts / "scores" / SERVING_SNAPSHOT)
+    assert len(snap) == 16  # 2 companies x 8 quarters, all within the default 12
+    q = pd.PeriodIndex(["2020Q1", "2025Q1", "2025Q4", "2025Q4"], freq="Q")
+    df = pd.DataFrame({"cik": list("abcd"), "quarter": q, "is_reported": [1, 1, 1, 0]})
+    assert serving_snapshot(df, n_quarters=4)["cik"].tolist() == ["b", "c"]
+
+
+def test_lifespan_prefers_serving_snapshot(artifacts, monkeypatch):
+    from foresight.config import Settings
+
+    # no data dir: features can only come from the snapshot next to the scores
+    cfg = Settings(artifacts_dir=artifacts, data_dir=artifacts / "missing")
+    monkeypatch.setattr(api, "get_settings", lambda: cfg)
+    api.state = api.ServiceState()
+    with TestClient(api.app) as c:
+        assert c.get("/health").json()["features_loaded"] is True
+        assert c.post("/predict", json={"ticker": "AAA"}).status_code == 200
+    api.state = api.ServiceState()
+
+
 def test_latest_rows_drops_stale_and_shrunk_companies():
     from foresight.serving.scoring import latest_rows
 

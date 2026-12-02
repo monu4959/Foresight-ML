@@ -33,6 +33,13 @@ class Settings(BaseSettings):
     # --- Local storage -----------------------------------------------------
     data_dir: Path = PROJECT_ROOT / "data"
     artifacts_dir: Path = PROJECT_ROOT / "artifacts"
+    mlflow_tracking_uri: str = Field(
+        default="",
+        description="MLflow tracking URI; empty means a SQLite file in artifacts_dir.",
+    )
+    serving_quarters: int = Field(
+        default=12, ge=1, description="Recent quarters kept in the API's feature snapshot."
+    )
 
     # --- Modelling ---------------------------------------------------------
     prediction_horizon: int = Field(default=2, ge=1, le=8, description="Quarters ahead.")
@@ -94,6 +101,12 @@ class Settings(BaseSettings):
     def processed_dir(self) -> Path:
         """Model-ready tables."""
         return self.data_dir / "processed"
+
+    @property
+    def mlflow_uri(self) -> str:
+        """Tracking URI for training runs."""
+        default = f"sqlite:///{(self.artifacts_dir / 'mlflow.db').as_posix()}"
+        return self.mlflow_tracking_uri or default
 
     @property
     def warehouse_path(self) -> Path:

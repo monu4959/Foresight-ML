@@ -178,15 +178,15 @@ stages:
       size: 270201848
     - path: src/foresight/serving
       hash: md5
-      md5: c7f9f738d810c8eee15ed6114a162be8.dir
-      size: 44783
+      md5: 0866230e3b4990d45b2e3a6f18ef51d9.dir
+      size: 47369
       nfiles: 8
     outs:
     - path: artifacts/scores
       hash: md5
-      md5: 47249dfcb5912a8590ee8398c0d5f716.dir
-      size: 3243207
-      nfiles: 3
+      md5: b93b4ab06c62ce0dbe452db96acf78a5.dir
+      size: 56379684
+      nfiles: 4
   drift:
     cmd: python -m foresight.cli drift
     deps:

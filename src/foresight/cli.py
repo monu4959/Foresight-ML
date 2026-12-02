@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import logging
+import shutil
 import sys
+from pathlib import Path
 
 from foresight.config import get_settings
 
@@ -184,19 +186,41 @@ def _train(n_trials: int, target: str) -> None:
         holdout_from=s.test_years[1] + 1,
         min_total_assets=universe,
     )
+    # train into a candidate folder; the served package is replaced only if the gate passes
+    final_dir = s.artifacts_dir / out_dir
+    candidate = s.artifacts_dir / f"{out_dir}_candidate"
+    shutil.rmtree(candidate, ignore_errors=True)
     result = train_model(
         feats,
         split_cfg,
         TrainConfig(n_trials=n_trials, seed=s.random_seed, target=target),
-        out_dir=s.artifacts_dir / out_dir,
-        mlflow_uri=f"sqlite:///{(s.artifacts_dir / 'mlflow.db').as_posix()}",
+        out_dir=candidate,
+        mlflow_uri=s.mlflow_uri,
         experiment=f"foresight-{target}",
     )
     print("\nTest-set comparison:\n" + metrics_table(result.metrics, "test").to_string())
     if "xgb_final_holdout" in result.metrics:
         print("\nLater holdout:\n" + metrics_table(result.metrics, "holdout").to_string())
     if not result.passed_gate:
-        raise SystemExit("Quality gate failed: test ROC-AUC below threshold")
+        raise SystemExit(
+            f"Quality gate failed for {target}: test ROC-AUC below threshold; "
+            f"{final_dir} left unchanged"
+        )
+    _promote(candidate, final_dir)
+
+
+def _promote(candidate: Path, final_dir: Path) -> None:
+    """Copy a gated model package over the served one, file by file.
+
+    Copying (not renaming the folder) also works on a Cloud Storage FUSE mount.
+    The manifest goes last, so a half-copied package still reports the old version.
+    """
+    final_dir.mkdir(parents=True, exist_ok=True)
+    files = sorted(candidate.iterdir(), key=lambda p: p.name == "manifest.json")
+    for f in files:
+        shutil.copy2(f, final_dir / f.name)
+    shutil.rmtree(candidate, ignore_errors=True)
+    logging.info("Promoted %s -> %s", candidate.name, final_dir)
 
 
 def _score() -> None:
@@ -210,7 +234,12 @@ def _score() -> None:
     credit = ModelBundle.load(credit_dir) if (credit_dir / "model.json").exists() else None
     feats = load_panel(s.processed_dir / "features.parquet")
     out = run_batch_scoring(
-        bundle, feats, s.artifacts_dir / "scores", s.min_total_assets, credit_bundle=credit
+        bundle,
+        feats,
+        s.artifacts_dir / "scores",
+        s.min_total_assets,
+        credit_bundle=credit,
+        serving_quarters=s.serving_quarters,
     )
     logging.info("Batch scores written to %s", out)
 
@@ -245,6 +274,32 @@ def _drift() -> None:
     logging.info("Drift report: %s (drift=%s)", path, report.drift_detected)
 
 
+def _pipeline(n_trials: int) -> None:
+    """Every stage in order with fresh SEC downloads (the scheduled cloud job).
+
+    If one model fails its quality gate the previous package keeps serving,
+    scoring still runs, and the command exits non-zero at the end.
+    """
+    _ingest_fred()
+    _ingest_sec(force=True)
+    _ingest_events(force=True)
+    _build_panel()
+    _label()
+    _profiles()
+    _features()
+    failures: list[str] = []
+    for target in ("distress", "credit"):
+        try:
+            _train(n_trials, target)
+        except SystemExit as exc:
+            logging.error("%s", exc)
+            failures.append(str(exc))
+    _score()
+    _drift()
+    if failures:
+        raise SystemExit("; ".join(failures))
+
+
 def _serve(host: str, port: int) -> None:
     import uvicorn
 
@@ -274,6 +329,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     sub.add_parser("score", help="Batch-score every company's latest quarter")
     sub.add_parser("drift", help="Data/prediction drift check and retrain flag")
+    pipeline = sub.add_parser(
+        "pipeline", help="Run every stage with fresh downloads (scheduled cloud job)"
+    )
+    pipeline.add_argument("--trials", type=int, default=25)
     serve = sub.add_parser("serve", help="Run the FastAPI inference service")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
@@ -304,6 +363,8 @@ def main(argv: list[str] | None = None) -> int:
         _score()
     elif args.command == "drift":
         _drift()
+    elif args.command == "pipeline":
+        _pipeline(args.trials)
     elif args.command == "serve":
         _serve(args.host, args.port)
     return 0

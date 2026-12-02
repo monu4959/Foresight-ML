@@ -1,6 +1,6 @@
 # Local stack.
 #   docker compose up -d                      API + dashboard + MLflow UI
-#   docker compose --profile pipeline run --rm pipeline   full retrain (DVC)
+#   docker compose --profile pipeline run --rm pipeline   full refresh + retrain
 #   docker compose --profile airflow up -d    Airflow scheduler/UI (needs ~2 GB RAM)
 x-app: &app
   build:
@@ -49,7 +49,7 @@ services:
     volumes:
       - ./data:/app/data
       - ./artifacts:/app/artifacts
-    command: ["sh", "-c", "foresight ingest all && foresight panel && foresight label && foresight profiles && foresight features && foresight train && foresight train --target credit && foresight score && foresight drift"]
+    command: ["foresight", "pipeline"]
 
   airflow:
     profiles: ["airflow"]

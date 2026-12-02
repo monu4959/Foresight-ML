@@ -24,6 +24,7 @@ from foresight import __version__
 from foresight.config import get_settings
 from foresight.panel.build import load_panel
 from foresight.serving.model import ModelBundle
+from foresight.serving.scoring import SERVING_SNAPSHOT
 
 logger = logging.getLogger(__name__)
 
@@ -127,10 +128,15 @@ async def lifespan(app: FastAPI):  # noqa: ANN201
     global state
     if not state.loaded:
         cfg = get_settings()
+        scores_dir = cfg.artifacts_dir / "scores"
+        # prefer the slim recent-quarters snapshot written by `foresight score`
+        snapshot = scores_dir / SERVING_SNAPSHOT
+        features_path = snapshot if snapshot.exists() else cfg.processed_dir / "features.parquet"
+        logger.info("Loading features from %s", features_path)
         state = load_state(
             cfg.artifacts_dir / "model",
-            cfg.processed_dir / "features.parquet",
-            cfg.artifacts_dir / "scores",
+            features_path,
+            scores_dir,
             cfg.artifacts_dir / "monitoring" / "drift_report.json",
             cfg.artifacts_dir / "model_credit",
         )

@@ -33,6 +33,18 @@ def latest_rows(
 
 
 CREDIT_COLUMN = "bankruptcy_probability_1y"
+SERVING_SNAPSHOT = "serving_features.parquet"
+
+
+def serving_snapshot(features: pd.DataFrame, n_quarters: int = 12) -> pd.DataFrame:
+    """Reported rows from the most recent `n_quarters` quarters.
+
+    The API only needs recent quarters to score and explain on demand; loading
+    this slice instead of the full history keeps the serving container small.
+    """
+    rows = features[features["is_reported"].astype(bool)]
+    cutoff = rows["quarter"].max() - (n_quarters - 1)
+    return rows[rows["quarter"] >= cutoff]
 
 
 def score_history(
@@ -58,13 +70,20 @@ def run_batch_scoring(
     out_dir: Path,
     min_total_assets: float = 0.0,
     credit_bundle: ModelBundle | None = None,
+    serving_quarters: int | None = 12,
 ) -> Path:
     """Write latest scores, full score history and a scoring manifest.
 
     With a `credit_bundle` (the bankruptcy model) each row also gets a
     one-year bankruptcy probability next to the accounting-distress score.
+    With `serving_quarters`, also writes the API's recent-feature snapshot.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
+    if serving_quarters:
+        snap = serving_snapshot(features, serving_quarters)
+        snap.assign(quarter=snap["quarter"].astype(str)).to_parquet(
+            out_dir / SERVING_SNAPSHOT, index=False
+        )
     rows = latest_rows(features, min_total_assets)
     latest = score_frame(bundle, rows)
     if credit_bundle is not None:
