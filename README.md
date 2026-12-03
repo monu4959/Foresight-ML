@@ -2,7 +2,7 @@
 
 **Corporate financial distress early-warning system.** Predicts which public companies are likely to enter financial distress in the coming quarters, and which are likely to file for bankruptcy within a year, using SEC EDGAR XBRL filings, SEC filing histories and FRED macroeconomic indicators.
 
-> 🚧 Under active development. See the roadmap below for progress.
+**Live:** [dashboard](https://foresight-dashboard-6lv3ntxssq-uc.a.run.app) · [API docs](https://foresight-api-6lv3ntxssq-uc.a.run.app/docs) on Google Cloud Run (scales to zero, so the first request may take a few seconds).
 
 **Results (2022–23 out-of-time test set):**
 
@@ -33,7 +33,7 @@ Lenders, investors and suppliers need early signals that a counterparty is deter
 | 9 | Orchestration (DVC + Airflow) in Docker Compose | ✅ |
 | 10 | Drift monitoring + automated retraining | ✅ |
 | 10b | Calibrated probabilities, bankruptcy label + model, market-value features | ✅ |
-| 11 | Cloud deployment on GCP (Cloud Run + Terraform) | |
+| 11 | Cloud deployment on GCP (Cloud Run + Terraform) | ✅ |
 
 ## Quickstart
 
@@ -411,6 +411,25 @@ ingest_events   └──► panel ◄───┘
 
 Tasks call the `foresight` CLI in an isolated virtualenv inside the Airflow image (`docker/Dockerfile.airflow`), keeping Airflow's and the project's dependencies separate.
 
+## Cloud deployment (GCP)
+
+Everything is defined in Terraform ([`infra/`](infra/README.md)) and runs for about $1 a month:
+
+```
+GitHub main ──CI──► Deploy workflow ──image──► Artifact Registry
+                    (keyless: Workload            │
+                     Identity Federation)         ├──► Cloud Run: API        ┐ scale to zero,
+                                                  ├──► Cloud Run: dashboard  ┘ bucket mounted read-only
+                                                  └──► Cloud Run job: foresight pipeline
+                                                         4 vCPU / 16 GiB, monthly via Cloud Scheduler,
+                                                         bucket mounted read-write
+```
+
+- **Serving.** The API and dashboard are Cloud Run services with `min_instances = 0` and CPU allocated only during requests, so an idle demo costs nothing. Both mount the data bucket read-only with Cloud Storage FUSE. The API loads a 12-quarter feature snapshot (53 MB) that batch scoring writes, instead of the 258 MB history.
+- **Retraining.** A Cloud Run job runs `foresight pipeline` on the 3rd of each month: fresh SEC downloads → panel → labels → features → both models → scores → drift. Each model trains into a candidate folder and replaces the served package only if it passes the quality gate; if one fails, scoring still runs on the previous model and the job exits non-zero. This replaces managed Airflow (Cloud Composer, ~$300+/month); the DAGs remain for local orchestration.
+- **Security.** Separate service accounts for serving (read-only bucket), the pipeline (read-write bucket, the one secret) and the scheduler (may only start the job). The SEC contact string lives in Secret Manager and is added outside Terraform, so it's not in state. GitHub Actions deploys through Workload Identity Federation restricted to `main` of this repository; there are no service-account keys.
+- **Cost guard.** A budget alert at 50/90/100% of $10/month counts usage before credits.
+
 ## Repository layout
 
 ```
@@ -418,6 +437,7 @@ src/foresight/     # Python package
 tests/             # pytest suite
 configs/           # model & pipeline configuration
 data/              # local data (git-ignored)
+infra/             # Terraform for the GCP deployment
 ```
 
 ## License
