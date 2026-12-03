@@ -227,13 +227,14 @@ def _train(n_trials: int, target: str) -> None:
 def _promote(candidate: Path, final_dir: Path) -> None:
     """Copy a gated model package over the served one, file by file.
 
-    Copying (not renaming the folder) also works on a Cloud Storage FUSE mount.
+    Copying (not renaming the folder) also works on a Cloud Storage FUSE mount,
+    which also refuses timestamp changes, so only contents are copied (no copy2).
     The manifest goes last, so a half-copied package still reports the old version.
     """
     final_dir.mkdir(parents=True, exist_ok=True)
     files = sorted(candidate.iterdir(), key=lambda p: p.name == "manifest.json")
     for f in files:
-        shutil.copy2(f, final_dir / f.name)
+        shutil.copyfile(f, final_dir / f.name)
     shutil.rmtree(candidate, ignore_errors=True)
     logging.info("Promoted %s -> %s", candidate.name, final_dir)
 

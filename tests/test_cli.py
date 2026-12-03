@@ -24,6 +24,21 @@ def test_promote_replaces_package_and_removes_candidate(tmp_path):
     assert not candidate.exists()
 
 
+def test_promote_works_where_timestamps_cannot_be_set(tmp_path, monkeypatch):
+    # Cloud Storage FUSE: writes are fine, utime raises EPERM
+    import os
+
+    def no_utime(*args, **kwargs):
+        raise PermissionError(1, "Operation not permitted")
+
+    final, candidate = tmp_path / "model", tmp_path / "model_candidate"
+    _package(final, "old")
+    _package(candidate, "new")
+    monkeypatch.setattr(os, "utime", no_utime)
+    cli._promote(candidate, final)
+    assert json.loads((final / "manifest.json").read_text())["version"] == "new"
+
+
 @pytest.fixture
 def fake_training(tmp_path, monkeypatch):
     """Stub out data loading and training; `passed` controls the quality gate."""
