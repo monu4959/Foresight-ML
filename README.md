@@ -1,5 +1,7 @@
 # Foresight-ML
 
+[![CI](https://github.com/monu4959/Foresight-ML/actions/workflows/ci.yml/badge.svg)](https://github.com/monu4959/Foresight-ML/actions/workflows/ci.yml) [![Deploy](https://github.com/monu4959/Foresight-ML/actions/workflows/deploy.yml/badge.svg)](https://github.com/monu4959/Foresight-ML/actions/workflows/deploy.yml)
+
 **Corporate financial distress early-warning system.** Predicts which public companies are likely to enter financial distress in the coming quarters, and which are likely to file for bankruptcy within a year, using SEC EDGAR XBRL filings, SEC filing histories and FRED macroeconomic indicators.
 
 **Live:** [dashboard](https://foresight-dashboard-6lv3ntxssq-uc.a.run.app) · [API docs](https://foresight-api-6lv3ntxssq-uc.a.run.app/docs) on Google Cloud Run (scales to zero, so the first request may take a few seconds).
@@ -15,7 +17,37 @@ Both models output **calibrated probabilities** (expected calibration error ≤ 
 
 ## Problem
 
-Lenders, investors and suppliers need early signals that a counterparty is deteriorating. Foresight-ML builds a quarterly panel of every SEC filer's fundamentals, joins macro conditions, and scores each company-quarter with a probability of distress over the next prediction horizon.
+Lenders, investors and suppliers need early signals that a counterparty is deteriorating. Foresight-ML builds a quarterly panel of every SEC filer's fundamentals, joins macro conditions, and gives each company two calibrated probabilities: entering **accounting distress** within 2 quarters, and **filing for bankruptcy** within a year. Every score comes with the SHAP drivers behind it.
+
+## How it works
+
+```
+SEC companyfacts.zip    SEC submissions.zip    FRED macro series
+ (XBRL fundamentals)     (8-K item codes)       (7 series)
+         │                      │                      │
+         └──────────────────────┼──────────────────────┘
+                                ▼
+           DuckDB company-quarter panel (point-in-time, first-filed values)
+                                ▼
+           labels: accounting distress in 2q · bankruptcy filing in 4q
+                                ▼
+           144 features (no look-ahead, enforced by a test)
+                                ▼
+           XGBoost × 2: Optuna tuning, Platt calibration, quality gate
+                                ▼
+           batch scores + SHAP drivers ──► FastAPI · Streamlit dashboard
+                                ▼
+           drift monitor (PSI) ──► retrain flag
+```
+
+| Layer | Tools |
+|---|---|
+| Data | SEC EDGAR bulk archives, FRED, DuckDB, pandas, parquet |
+| Modelling | XGBoost, Optuna, scikit-learn (baselines, calibration), SHAP, MLflow |
+| Serving | FastAPI, Streamlit |
+| Pipeline | DVC (11 stages), Airflow DAGs, Docker Compose |
+| Cloud | Google Cloud Run (services + job), Cloud Scheduler, Cloud Storage, Artifact Registry, Secret Manager, Terraform |
+| Quality | pytest (118 tests), ruff, mypy, GitHub Actions CI/CD with Workload Identity Federation |
 
 ## Roadmap
 
@@ -43,7 +75,13 @@ Requires [uv](https://docs.astral.sh/uv/) and Python 3.12.
 uv sync --all-groups
 cp .env.example .env          # then set SEC_USER_AGENT (FRED needs no key)
 uv run pytest
+
+uv run dvc repro              # full pipeline, incremental (~25 min from scratch, ~3 GB of SEC downloads)
+uv run foresight pipeline     # or: every stage with fresh downloads, no DVC
+uv run foresight serve        # API on :8000; dashboard: uv run streamlit run src/foresight/dashboard/app.py
 ```
+
+Each stage is also a separate command (`ingest`, `panel`, `label`, `profiles`, `features`, `train`, `score`, `drift`), described in the sections below.
 
 ## Data ingestion
 
@@ -382,7 +420,7 @@ The break hit the **label** as well as the features: `low_coverage` is one of th
 
 ```bash
 docker compose up -d                                  # API :8000, dashboard :8501, MLflow :5000
-docker compose --profile pipeline run --rm pipeline   # end-to-end rebuild inside a container
+docker compose --profile pipeline run --rm pipeline   # `foresight pipeline`: fresh downloads + retrain
 docker compose --profile airflow up -d                # Airflow UI :8080 (needs ~2 GB RAM)
 ```
 
@@ -407,7 +445,7 @@ ingest_events   └──► panel ◄───┘
 **Airflow** (`orchestration/dags/foresight_pipeline.py`) has two DAGs, verified to load without import errors in the official `apache/airflow:2.10.5` image:
 
 - `foresight_refresh` (weekly): ingest (facts, bankruptcy events, macro) → panel → label → profiles → features → score → drift check → **branch**. If the drift monitor wrote `retrain_flag.json`, it triggers `foresight_retrain`; otherwise it does nothing. Both branches were tested with `airflow tasks test` against a real flag.
-- `foresight_retrain` (triggered): train with quality gate → re-score → new drift baseline, and the bankruptcy model is retrained alongside. A model that fails the gate exits non-zero, so it is never promoted.
+- `foresight_retrain` (triggered): train with quality gate → re-score → new drift baseline, and the bankruptcy model is retrained alongside. Each model trains into a candidate folder and replaces the served package only if it passes the gate; a failure exits non-zero and leaves the previous model in place.
 
 Tasks call the `foresight` CLI in an isolated virtualenv inside the Airflow image (`docker/Dockerfile.airflow`), keeping Airflow's and the project's dependencies separate.
 
@@ -429,15 +467,43 @@ GitHub main ──CI──► Deploy workflow ──image──► Artifact Regi
 - **Retraining.** A Cloud Run job runs `foresight pipeline` on the 3rd of each month: fresh SEC downloads → panel → labels → features → both models → scores → drift. Each model trains into a candidate folder and replaces the served package only if it passes the quality gate; if one fails, scoring still runs on the previous model and the job exits non-zero. This replaces managed Airflow (Cloud Composer, ~$300+/month); the DAGs remain for local orchestration.
 - **Security.** Separate service accounts for serving (read-only bucket), the pipeline (read-write bucket, the one secret) and the scheduler (may only start the job). The SEC contact string lives in Secret Manager and is added outside Terraform, so it's not in state. GitHub Actions deploys through Workload Identity Federation restricted to `main` of this repository; there are no service-account keys.
 - **Cost guard.** A budget alert at 50/90/100% of $10/month counts usage before credits.
+- **Experiment tracking stays local.** In the job MLflow writes to a throwaway SQLite file (SQLite doesn't belong on a FUSE mount); each model manifest still records metrics, parameters, threshold, calibration and a data fingerprint.
+
+**A full cloud run takes about 40 minutes**: downloading ~3 GB from the SEC (under two minutes), parsing 30.7M facts for 15,319 companies and building the panel, labels and features take ~23 minutes, and tuning and training both models ~16. The cloud retrain on December 2026 data reproduces the local results (distress test ROC-AUC 0.969, bankruptcy 0.903, both within run-to-run variation).
+
+**What the first runs caught** (each fixed with a regression test):
+
+| Failure | Cause | Fix |
+|---|---|---|
+| Job timed out on its first request | FRED's `fredgraph.csv` endpoint stalls requests from cloud IP ranges (it works from a laptop) | Macro series move slowly and are context only: with a cached panel the fetch retries once, then keeps the cache with a warning; without one it still fails |
+| Crash after the distress model passed its gate | `shutil.copy2` sets file timestamps, which Cloud Storage FUSE refuses (`EPERM`) | Promote with `copyfile`; the manifest is copied last, so a half-copied package still reports the old version |
+
+```bash
+# live API
+curl -X POST https://foresight-api-6lv3ntxssq-uc.a.run.app/predict \
+     -H "Content-Type: application/json" -d '{"ticker": "AAPL"}'
+```
 
 ## Repository layout
 
 ```
-src/foresight/     # Python package
-tests/             # pytest suite
-configs/           # model & pipeline configuration
-data/              # local data (git-ignored)
-infra/             # Terraform for the GCP deployment
+src/foresight/
+  ingestion/       # SEC bulk archives, 8-K events, FRED, rate-limited HTTP
+  panel/           # DuckDB company-quarter panel, public-float as-of join
+  labeling/        # accounting-distress and bankruptcy labels
+  features/        # 144 point-in-time features, bias report
+  modeling/        # splits, baselines, metrics, calibration, Optuna training
+  serving/         # model bundle, batch scoring, FastAPI app
+  dashboard/       # Streamlit app and its tested data layer
+  monitoring/      # PSI drift report and retrain flag
+  cli.py, config.py
+tests/             # pytest suite (17 modules)
+orchestration/     # Airflow DAGs
+docker/            # app and Airflow images
+infra/             # Terraform for the GCP deployment (+ runbook)
+scripts/           # README figures; gcp/ bootstrap, secret and seed helpers
+docs/              # figures, bias report, slice metrics
+dvc.yaml           # 11-stage pipeline; data/ and artifacts/ are git-ignored
 ```
 
 ## License
